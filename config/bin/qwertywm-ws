@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+# qwertywm-ws — cambia/mueve workspaces respetando el reparto de monitores.
+#
+# Uso: qwertywm-ws view|send|move <1-20>
+#   1-10  -> output primario (HDMI si existe, si no el de menor x)
+#   11-20 -> output secundario (DP entre los demás, si no otro, si no primario)
+
+import json
+import subprocess
+import sys
+
+
+def usage():
+    sys.stderr.write("usage: qwertywm-ws view|send|move <1-20>\n")
+    return 2
+
+
+def relay_failure(proc):
+    err = (proc.stderr or proc.stdout or "").strip()
+    if err:
+        sys.stderr.write(err + "\n")
+
+
+def qwertywm_outputs():
+    try:
+        p = subprocess.run(
+            ["qwertywmctl", "get", "outputs"],
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return None
+    if p.returncode != 0:
+        return None
+    try:
+        data = json.loads(p.stdout)
+    except ValueError:
+        return None
+    if not isinstance(data, list):
+        return None
+    outs = []
+    for o in data:
+        if isinstance(o, dict) and o.get("name"):
+            outs.append(o)
+    return outs
+
+
+def pick_outputs(outs):
+    primary = None
+    for o in outs:
+        if str(o["name"]).startswith("HDMI"):
+            primary = o
+            break
+    if primary is None and outs:
+        def x_of(o):
+            try:
+                return float(o.get("x", 0))
+            except (TypeError, ValueError):
+                return 0.0
+        primary = min(outs, key=x_of)
+    if primary is None:
+        return None, None
+
+    others = [o for o in outs if o["name"] != primary["name"]]
+    secondary = None
+    for o in others:
+        if str(o["name"]).startswith("DP"):
+            secondary = o
+            break
+    if secondary is None and others:
+        secondary = others[0]
+    if secondary is None:
+        secondary = primary
+    return primary["name"], secondary["name"]
+
+
+def run_qctl(args, ignore=False):
+    p = subprocess.run(
+        ["qwertywmctl", *args],
+        capture_output=True,
+        text=True,
+    )
+    if p.returncode != 0 and not ignore:
+        sys.stderr.write("qwertywm-ws: falló qwertywmctl %s\n" % " ".join(args))
+        relay_failure(p)
+        sys.exit(p.returncode or 1)
+    return p.returncode
+
+
+def sway_fallback(action, n):
+    view_cmd = "workspace number %d" % n
+    send_cmd = "move container to workspace number %d" % n
+
+    def run_sway(cmd):
+        try:
+            p = subprocess.run(
+                ["swaymsg", cmd],
+                capture_output=True,
+                text=True,
+            )
+        except OSError as exc:
+            sys.stderr.write("qwertywm-ws: no pude ejecutar swaymsg: %s\n" % exc)
+            return 1
+        if p.returncode != 0:
+            sys.stderr.write("qwertywm-ws: falló swaymsg \"%s\"\n" % cmd)
+            relay_failure(p)
+            return p.returncode or 1
+        return 0
+
+    if action == "view":
+        return run_sway(view_cmd)
+    if action == "send":
+        return run_sway(send_cmd)
+    # move: send y luego view
+    rc = run_sway(send_cmd)
+    if rc != 0:
+        return rc
+    return run_sway(view_cmd)
+
+
+def main(argv):
+    if len(argv) != 2 or argv[0] not in ("view", "send", "move"):
+        return usage()
+    action = argv[0]
+    try:
+        n = int(argv[1])
+    except ValueError:
+        return usage()
+    if n < 1 or n > 20:
+        return usage()
+
+    outs = qwertywm_outputs()
+    if outs is None:
+        return sway_fallback(action, n)
+
+    primary, secondary = pick_outputs(outs)
+    target = primary if n <= 10 else secondary
+    if target is None:
+        return usage()
+
+    if action == "view":
+        run_qctl(["focus-output", target], ignore=True)
+        run_qctl(["view", str(n)])
+        return 0
+
+    if action == "send":
+        run_qctl(["send", str(n)])
+        return 0
+
+    # move
+    run_qctl(["send", str(n)])
+    run_qctl(["focus-output", target], ignore=True)
+    run_qctl(["view", str(n)])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

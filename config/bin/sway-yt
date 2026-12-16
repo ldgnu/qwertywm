@@ -1,0 +1,281 @@
+#!/bin/sh
+# sway-yt — manda una URL a mpv, con cola y minuto de inicio.
+#
+# Uso:
+#   sway-yt                 abre/reemplaza en el workspace 12
+#   sway-yt --fs            pantalla completa
+#   sway-yt --enqueue       agrega a la cola sin cortar lo que suena
+#   sway-yt --start 1830    arranca en el segundo 1830 (o 30:30)
+#   sway-yt --url URL       usa esa URL (no toca el portapapeles)
+#   sway-yt --list          muestra la cola actual
+#   sway-yt --dry-run       muestra la URL detectada
+#   sway-yt --float         instancia FLOTANTE/sticky aparte (PiP), sin
+#                           cambiar de workspace (equivale a MPV_FLOAT=1)
+#
+# Variables:
+#   MPV_FLOAT=1             igual que --float
+#   MPV_FLOAT_SOCK          socket IPC de la instancia flotante
+#                           (default $XDG_RUNTIME_DIR/mpv-float.sock)
+#   MPV_WS=4                workspace del mpv tiled (default 4)
+#   MPV_SUBLANGS            idiomas de subtítulos que baja yt-dlp y mpv
+#                           selecciona (default es,es-US,es-ES)
+#   MPV_FMT                 formato de yt-dlp (default: mejor audio en español)
+#
+# Doblaje: YouTube publica la pista doblada por IA como formatos aparte con
+# language=es-US (format_note "Spanish (US) - dubbed-auto"), así que se elige
+# con [language^=es]. El original en inglés es language=en-US y queda como
+# fallback si el video no tiene doblaje.
+#
+# Si el video ya está sonando en la instancia mpv, no se reinicia: se hace un
+# seek absoluto al minuto pedido (o no se hace nada si no se pidió minuto).
+#
+# La URL sale del portapapeles; si está vacía, la pide con wmenu.
+# Requiere: mpv, python3, wl-clipboard. Recomendado: yt-dlp, wmenu, jq.
+
+set -u
+
+WS="${MPV_WS:-4}"
+SOCK="${XDG_RUNTIME_DIR:-/tmp}/mpv-zen.sock"
+FLOAT="${MPV_FLOAT:-0}"
+# 1080p es el máximo útil (los dos monitores son 1920x1080).
+# Prioriza el audio doblado al español que genera YouTube ([language^=es]
+# matchea es-US); si no hay doblaje cae al original.
+FMT="${MPV_FMT:-bv*[height<=1080]+ba[language^=es]/bv*[height<=1080]+ba[language*=es]/bv*[height<=1080]+ba/b}"
+SUBLANGS="${MPV_SUBLANGS:-es,es-US,es-ES}"
+
+FS=0
+ENQUEUE=0
+LIST=0
+DRY=0
+START=""
+URL=""
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --fs) FS=1 ;;
+        --enqueue|--add) ENQUEUE=1 ;;
+        --list) LIST=1 ;;
+        --dry-run) DRY=1 ;;
+        --float) FLOAT=1 ;;
+        --start) START="${2:-}"; shift ;;
+        --url) URL="${2:-}"; shift ;;
+        -h|--help) sed -n '2,/^$/p' "$0"; exit 0 ;;
+        *) echo "opción desconocida: $1" >&2; exit 2 ;;
+    esac
+    shift
+done
+
+# Modo flotante: instancia IPC separada (no le roba el video al mpv tiled del ws4)
+# y sin cambiar de workspace (una ventana sticky no debe arrastrarte).
+if [ "$FLOAT" = 1 ]; then
+    export MPV_FLOAT=1
+    SOCK="${MPV_FLOAT_SOCK:-${XDG_RUNTIME_DIR:-/tmp}/mpv-float.sock}"
+    WS="${MPV_WS:-}"
+fi
+
+# Cambia de workspace sólo si no estamos en modo flotante.
+switch_ws() {
+    [ "$FLOAT" = 1 ] && return 0
+    [ -n "$WS" ] || return 0
+    if qwertywmctl get state >/dev/null 2>&1; then
+        "$HOME/.local/bin/qwertywm-ws" view "$WS" >/dev/null 2>&1
+    else
+        swaymsg "workspace number $WS" >/dev/null 2>&1
+    fi
+    return 0
+}
+
+note() {
+    command -v notify-send >/dev/null 2>&1 && \
+        notify-send -a "zen→mpv" "zen→mpv" "$1" 2>/dev/null
+    return 0
+}
+
+die() {
+    note "$1"
+    echo "sway-yt: $1" >&2
+    if command -v kitty >/dev/null 2>&1 && [ -n "${WAYLAND_DISPLAY:-}" ]; then
+        kitty -e sh -c 'printf "\n  %s\n\n  Enter para cerrar..." "$1"; read -r _' sh "$1"
+    fi
+    exit 1
+}
+
+# segundos a partir de "90", "30:30" o "1:02:03"
+to_seconds() {
+    python3 - "$1" <<'PY'
+import sys
+s = sys.argv[1].strip()
+if not s:
+    print(""); raise SystemExit
+parts = s.split(":")
+try:
+    parts = [float(p) for p in parts]
+except ValueError:
+    print(""); raise SystemExit
+sec = 0.0
+for p in parts:
+    sec = sec * 60 + p
+print(int(sec))
+PY
+}
+
+ipc() {
+    python3 - "$SOCK" "$1" <<'PY'
+import json, socket, sys
+sock, raw = sys.argv[1], sys.argv[2]
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(2)
+try:
+    s.connect(sock)
+except OSError:
+    raise SystemExit(1)
+s.sendall((raw + "\n").encode())
+buf = b""
+try:
+    while not buf.endswith(b"\n"):
+        chunk = s.recv(4096)
+        if not chunk:
+            break
+        buf += chunk
+except OSError:
+    pass
+sys.stdout.write(buf.decode(errors="replace").strip())
+PY
+}
+
+alive() {
+    [ -S "$SOCK" ] || return 1
+    ipc '{"command":["get_property","mpv-version"]}' 2>/dev/null \
+        | grep -q '"error":"success"'
+}
+
+if [ "$LIST" = 1 ]; then
+    if ! alive; then
+        echo "mpv no está corriendo." >&2
+        exit 1
+    fi
+    ipc '{"command":["get_property","playlist"]}' \
+        | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin).get("data") or []
+except Exception:
+    d = []
+if not d:
+    print("(cola vacía)")
+for i, e in enumerate(d, 1):
+    mark = "▶" if e.get("playing") else " "
+    print("%2d %s %s" % (i, mark, e.get("title") or e.get("filename") or "?"))
+'
+    exit 0
+fi
+
+if [ -z "$URL" ]; then
+    if command -v wl-paste >/dev/null 2>&1; then
+        URL=$(wl-paste --no-newline 2>/dev/null | tr -d '\r\n')
+    fi
+    if [ -z "$URL" ] && command -v wmenu >/dev/null 2>&1; then
+        URL=$(wmenu -p URL </dev/null 2>/dev/null | tr -d '\r\n')
+    fi
+fi
+
+URL=$(printf '%s' "$URL" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+case "$URL" in
+    http://*|https://*) ;;
+    *) die "No hay una URL http(s) en el portapapeles." ;;
+esac
+
+[ -n "$START" ] && START=$(to_seconds "$START")
+[ -n "$START" ] && [ "$START" = "0" ] && START=""
+
+printf 'sway-yt: %s%s%s%s\n' "$URL" \
+    "${START:+ (desde ${START}s)}" "${ENQUEUE:+ [cola]}" \
+    "$([ "$FLOAT" = 1 ] && printf ' [float]')"
+
+[ "$DRY" = 1 ] && exit 0
+
+command -v mpv >/dev/null 2>&1 || die "Falta mpv: emerge media-video/mpv"
+
+action="replace"
+[ "$ENQUEUE" = 1 ] && action="append-play"
+
+# Instancia viva: usar IPC.
+if alive; then
+    # ¿La instancia ya está tocando exactamente esta URL? Entonces no se
+    # reinicia: sólo se salta al minuto pedido. Un loadfile con action=replace
+    # volvería a resolver el ytdl y mataría la reproducción en curso.
+    curpath=$(ipc '{"command":["get_property","path"]}' 2>/dev/null \
+        | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    raise SystemExit
+if d.get("error") == "success" and isinstance(d.get("data"), str):
+    sys.stdout.write(d["data"])
+' 2>/dev/null)
+    if [ -n "$curpath" ] && [ "$curpath" = "$URL" ]; then
+        if [ -n "$START" ]; then
+            cmd=$(printf '{"command":["seek",%s,"absolute"]}' "$START")
+            if ipc "$cmd" | grep -q '"error":"success"'; then
+                note "mpv: salto a ${START}s"
+                exit 0
+            fi
+            # seek falló: seguimos con el loadfile de abajo
+        else
+            note "ya se está reproduciendo"
+            exit 0
+        fi
+    fi
+
+    cmd=$(python3 - "$URL" "$action" "$START" <<'PY'
+import json, sys
+url, action, start = sys.argv[1], sys.argv[2], sys.argv[3]
+args = ["loadfile", url, action]
+if start:
+    args += [-1, {"start": float(start)}]
+print(json.dumps({"command": args}))
+PY
+)
+    if ipc "$cmd" | grep -q '"error":"success"'; then
+        if [ "$ENQUEUE" = 1 ]; then
+            note "En cola: $(printf '%s' "$URL" | sed 's|.*/||')"
+        else
+            switch_ws
+            if [ "$FS" = 1 ]; then
+                ipc '{"command":["set_property","fullscreen",true]}' >/dev/null 2>&1
+            fi
+            note "Reproduciendo en mpv"
+        fi
+        exit 0
+    fi
+    rm -f "$SOCK"
+fi
+
+# Sin instancia: lanzar mpv.
+set -- --no-terminal \
+    --force-window=yes \
+    --hwdec=auto-safe \
+    --ytdl-format="$FMT" \
+    --ytdl-raw-options="write-auto-subs=,sub-langs=\"$SUBLANGS\"" \
+    --save-position-on-quit \
+    --watch-later-directory="${XDG_STATE_HOME:-$HOME/.local/state}/mpv/watch_later" \
+    --sub-auto=fuzzy \
+    --slang=es,es-US,es-ES,en \
+    --alang=es-US,es-ES,es,spa \
+    --input-ipc-server="$SOCK" \
+    --msg-level=all=warn
+[ "$FS" = 1 ] && set -- "$@" --fullscreen
+# Identidad propia: la regla de sway necesita app_id="mpv-float".
+if [ "$FLOAT" = 1 ]; then
+    set -- "$@" --wayland-app-id=mpv-float --x11-name=mpv-float
+fi
+[ -n "$START" ] && set -- "$@" --start="$START"
+
+switch_ws
+setsid -f mpv "$@" -- "$URL" >/dev/null 2>&1 || die "mpv no arrancó"
+if [ "$FLOAT" = 1 ]; then
+    note "mpv flotante abierto"
+else
+    note "mpv abierto en el workspace $WS"
+fi

@@ -1,0 +1,10 @@
+{
+  "dim": "#888888",
+  "sep": "#555555",
+  "fg": "#ffffff",
+  "accent": "#ffffff",
+  "accent2": "#ffffff",
+  "alert": "#ffffff",
+  "muted": "#aaaaaa",
+  "mid": "#aaaaaa"
+}

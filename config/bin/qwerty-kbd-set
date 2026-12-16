@@ -1,0 +1,62 @@
+#!/bin/sh
+# qwerty-kbd-set latam|us|toggle — cambia la distribución del teclado.
+
+PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:/opt/bin${PATH:+:$PATH}"
+export PATH
+
+usage() {
+    echo "usage: qwerty-kbd-set latam|us|toggle" >&2
+    exit 2
+}
+
+[ $# -eq 1 ] || usage
+
+KBD_CACHE_DIR="$HOME/.cache/qwertywm"
+KBD_CACHE_FILE="$KBD_CACHE_DIR/kbd"
+
+case "$1" in
+    latam)
+        layout=latam
+        variant=deadtilde
+        ;;
+    us)
+        layout=us
+        variant=intl
+        ;;
+    toggle)
+        current=$(head -n 1 "$KBD_CACHE_FILE" 2>/dev/null | tr -d '[:space:]')
+        [ -n "$current" ] || current=latam
+        if [ "$current" = "latam" ]; then
+            layout=us
+            variant=intl
+        else
+            layout=latam
+            variant=deadtilde
+        fi
+        ;;
+    *)
+        usage
+        ;;
+esac
+
+mkdir -p "$KBD_CACHE_DIR" 2>/dev/null || true
+
+if qwertywmctl get state >/dev/null 2>&1; then
+    if ! qwertywmctl keyboard-layout -model pc105 -variant "$variant" "$layout" >/dev/null 2>&1; then
+        echo "qwerty-kbd-set: falló qwertywmctl keyboard-layout" >&2
+        exit 1
+    fi
+else
+    if ! swaymsg "input type:keyboard xkb_layout $layout; input type:keyboard xkb_variant $variant; input type:keyboard xkb_model pc105" >/dev/null 2>&1; then
+        echo "qwerty-kbd-set: falló swaymsg" >&2
+        exit 1
+    fi
+fi
+
+printf '%s\n' "$layout" > "$KBD_CACHE_FILE"
+
+if command -v notify-send >/dev/null 2>&1; then
+    notify-send -a waybar Teclado "$layout · $variant" >/dev/null 2>&1 || true
+fi
+
+exit 0

@@ -1,0 +1,53 @@
+#!/bin/sh
+# bar-start — lanza waybar con la config monocroma; si falla, loguea y sale 1.
+# Idempotente: una segunda corrida no duplica la instancia.
+
+PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:/opt/bin"
+export PATH
+
+CONF="$HOME/.config/waybar/config.jsonc"
+STYLE="$HOME/.config/waybar/style.css"
+LOG="$HOME/.local/state/waybar.log"
+RUNTIME="${XDG_RUNTIME_DIR:-/tmp}"
+PIDFILE="$RUNTIME/waybar.pid"
+
+mkdir -p "$(dirname "$LOG")" "$RUNTIME" 2>/dev/null
+
+running() {
+    [ -f "$PIDFILE" ] || return 1
+    pid=$(cat "$PIDFILE" 2>/dev/null)
+    [ -n "$pid" ] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+    [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = "waybar" ] || return 1
+    return 0
+}
+
+fallback() {
+    rm -f "$PIDFILE" 2>/dev/null
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] bar-start: $1" >>"$LOG" 2>&1
+    exit 1
+}
+
+if running; then
+    exit 0
+fi
+
+if ! command -v waybar >/dev/null 2>&1; then
+    fallback "waybar no está instalado"
+fi
+
+{
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] bar-start: iniciando waybar"
+} >>"$LOG" 2>&1
+
+waybar -c "$CONF" -s "$STYLE" >>"$LOG" 2>&1 &
+pid=$!
+echo "$pid" >"$PIDFILE"
+
+sleep 2
+
+if ! kill -0 "$pid" 2>/dev/null; then
+    fallback "waybar murió"
+fi
+
+exit 0

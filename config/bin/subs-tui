@@ -1,0 +1,11 @@
+#!/bin/sh
+# subs-tui — abre la app de suscripciones en su propio escritorio (4)
+# y deja mpv reproduciendo ahí mismo.
+WS="${VIDEO_WS:-4}"
+export VIDEO_WS="$WS"
+if qwertywmctl get state >/dev/null 2>&1; then
+    "$HOME/.local/bin/qwertywm-ws" view "$WS" 2>/dev/null
+else
+    swaymsg -q "workspace number $WS" 2>/dev/null
+fi
+exec kitty --class subs --title subs -e "$HOME/.local/bin/subs"

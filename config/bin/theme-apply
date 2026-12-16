@@ -1,0 +1,516 @@
+#!/usr/bin/env bash
+# theme-apply — aplica un tema. Dry-run por defecto; --go escribe.
+#
+#   theme-apply [--dry-run|--go] [--force] [--no-wallpaper] [--restart-foot]
+#               [--simulate-reload-fail] <tema>
+#
+# Sin --go: NO escribe ~/.config, no crea backups, no crea $STATE.
+# --force saltea la detección de deriva (sha aplicado != disco != render).
+set -euo pipefail
+SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+for _lib in "$SELF_DIR/../lib/theme-lib.sh" \
+            "${XDG_DATA_HOME:-$HOME/.local/share}/qwerty-themes/themes/lib/theme-lib.sh"; do
+  if [ -f "$_lib" ]; then . "$_lib"; break; fi
+done
+if [ -z "${THEMES_DIR:-}" ]; then
+  echo "$(basename "$0"): no encuentro theme-lib.sh (repo o instalado)" >&2
+  exit 1
+fi
+
+DRY=1; NO_WP=0; NO_KB=0; NO_KITTY=0; NO_OPENCODE=0; NO_ZEN=0; NO_ROLIGHT=0; NO_BASH=0; NO_WBCFG=0; RESTART_FOOT=0; FORCE=0
+args=()
+for a in "$@"; do
+  case "$a" in
+    --go) DRY=0 ;;
+    --dry-run) DRY=1 ;;
+    --force) FORCE=1 ;;
+    --no-wallpaper) NO_WP=1 ;;
+    --no-kb) NO_KB=1 ;;
+    --no-kitty) NO_KITTY=1 ;;
+    --no-opencode) NO_OPENCODE=1 ;;
+    --no-zen) NO_ZEN=1 ;;
+    --no-rolight) NO_ROLIGHT=1 ;;
+    --no-bash) NO_BASH=1 ;;
+    --no-waybar-config) NO_WBCFG=1 ;;
+    --restart-foot) RESTART_FOOT=1 ;;
+    --simulate-reload-fail) THEME_SIMULATE_FAIL=1; export THEME_SIMULATE_FAIL ;;
+    -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) echo "theme-apply: opción desconocida: $a" >&2; exit 2 ;;
+    *) args+=("$a") ;;
+  esac
+done
+[ ${#args[@]} -eq 1 ] || { echo "uso: theme-apply [--go] [--force] <tema>" >&2; exit 2; }
+TEMA="${args[0]}"
+theme_exists "$TEMA" || { echo "tema desconocido: $TEMA (válidos: $THEME_LIST)" >&2; exit 2; }
+
+# B5.3: si foot.ini incluye $STATE/foot.ini y el archivo no está, recrearlo
+# antes de cualquier otra acción (seguro contra foot exit 230).
+preflight_foot_state() {
+  local foot="$CFG/foot/foot.ini" inc="$STATE/foot.ini" t
+  [ -f "$foot" ] || return 0
+  inc_present "$foot" || return 0
+  [ -f "$inc" ] && return 0
+  if [ "$DRY" -eq 1 ]; then
+    echo "preflight: falta $inc con el include activo; --go lo repara" >&2
+    return 0
+  fi
+  t="$(cat "$STATE/current" 2>/dev/null || echo bw)"
+  theme_exists "$t" || t=bw
+  mkdir -p "$STATE"
+  $RENDER --strict --palette "$(theme_palette "$t")" \
+    --tpl "$THEMES_DIR/tpl/foot.ini.tpl" --out "$inc" \
+    || { echo "preflight: no pude recrear $inc" >&2; return 1; }
+  echo "preflight: $inc faltaba con el include activo; recreado desde $t" >&2
+}
+preflight_foot_state || exit 3
+
+ZEN_DIR=""
+for _d in "$CFG"/zen/*/chrome; do
+  if [ -f "$_d/userChrome.css" ]; then ZEN_DIR="$_d"; break; fi
+done
+
+P="$(theme_palette "$TEMA")"
+POOL="$(theme_pool "$TEMA")"
+SCRATCH="$REPO_ROOT/.cache/apply.$$"
+mkdir -p "$SCRATCH"
+trap 'rm -rf "$SCRATCH"; rmdir "$REPO_ROOT/.cache" 2>/dev/null || true' EXIT
+
+R() { $RENDER --strict --palette "$P" --tpl "$THEMES_DIR/tpl/$1" --out "$2"; }
+row() { printf '%-46s | %-18s | %s\n' "$1" "$2" "$3"; }
+files=()   # "dest|rendered|mode"
+
+# sha por archivo del último apply (para deriva, B4)
+declare -A APPLIED=()
+if [ -f "$STATE/last-apply.json" ]; then
+  while IFS=$'\t' read -r k v; do [ -n "$k" ] && APPLIED["$k"]="$v"; done < <(
+    python3 - "$STATE/last-apply.json" <<'PY'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    raise SystemExit
+for k, v in (d.get("files") or {}).items():
+    print(f"{k}\t{v}")
+PY
+  )
+fi
+
+DRIFT=0
+drift_check() { # <dest> <rendered>; 0 sin deriva, 3 deriva
+  local dest="$1" rendered="$2" applied cur
+  if [ "$FORCE" -eq 1 ]; then return 0; fi
+  applied="${APPLIED[$dest]:-}"
+  [ -z "$applied" ] && return 0
+  cur="$(sha "$dest")"
+  [ "$cur" = "$applied" ] && return 0
+  same_file "$dest" "$rendered" && return 0
+  echo "deriva: $dest (actual ${cur:-ausente} != aplicado $applied)" >&2
+  return 3
+}
+
+plan() { # <dest> <rendered> [mode]
+  local act
+  if drift_check "$1" "$2"; then act="$(action_for "$1" "$2")"; else act="DERIVA"; DRIFT=1; fi
+  row "${1/#$HOME/~}" "$act" "$1"
+  files+=("$1|$2|${3:-644}")
+}
+plan_text() { row "${1/#$HOME/~}" "$2" "${3:-}"; }
+
+# kb_step plan|apply — teclado vía openaula; un fallo es skipped, nunca rollback.
+kb_step() { python3 "$THEMES_DIR/lib/kb.py" "$P" "$TEMA" "$STATE/kb.json" "$1"; }
+
+# kitty_live_socket — "" si `kitty @` habla por env/tty; si no, el primer sock.
+kitty_live_socket() {
+  local s
+  if timeout 2 kitty @ ls >/dev/null 2>&1; then echo ""; return 0; fi
+  for s in /tmp/kitty-*; do
+    [ -S "$s" ] || continue
+    if KITTY_LISTEN_ON="unix:$s" timeout 2 kitty @ ls >/dev/null 2>&1; then
+      echo "$s"; return 0
+    fi
+  done
+  return 1
+}
+
+# kitty_ensure_all — deja los 4 temas escritos + current.conf (solo --go).
+kitty_ensure_all() {
+  mkdir -p "$CFG/kitty/themes" || return 1
+  local t
+  for t in $THEME_LIST; do
+    $RENDER --strict --palette "$(theme_palette "$t")" \
+      --tpl "$THEMES_DIR/tpl/kitty-colors.conf.tpl" \
+      --out "$CFG/kitty/themes/$t.conf" || return 1
+  done
+  [ -f "$CFG/kitty/themes/current.conf" ] || \
+    install_atomic "$CFG/kitty/themes/bw.conf" "$CFG/kitty/themes/current.conf" 644
+  if [ -f "$THEMES_DIR/assets/scanlines.png" ]; then
+    install_atomic "$THEMES_DIR/assets/scanlines.png" "$CFG/kitty/scanlines.png" 644
+  fi
+}
+
+# plan_remove: borra solo con evidencia de que lo escribimos nosotros (B7)
+plan_remove() { # <dest> [mode]
+  local applied cur
+  applied="${APPLIED[$1]:-}"
+  if [ -z "$applied" ]; then
+    row "${1/#$HOME/~}" "no-op (sin evidencia)" "$1"; return
+  fi
+  if [ ! -e "$1" ]; then
+    row "${1/#$HOME/~}" "no-op (no existe)" "$1"; return
+  fi
+  cur="$(sha "$1")"
+  if [ "$cur" = "$applied" ] || [ "$FORCE" -eq 1 ]; then
+    row "${1/#$HOME/~}" "REMOVE" "$1"
+    files+=("$1|REMOVE|${2:-644}")
+  else
+    echo "deriva: $1 (modificado a mano; no lo borro)" >&2
+    DRIFT=1
+    row "${1/#$HOME/~}" "DERIVA" "$1"
+  fi
+}
+
+# --- escritorio -----------------------------------------------------------
+R foot.ini.tpl "$SCRATCH/foot.ini"
+plan "$STATE/foot.ini" "$SCRATCH/foot.ini" 644
+plan_text "$CFG/foot/foot.ini" "install.sh" "include=$STATE/foot.ini (lo gestiona install.sh)"
+
+R waybar-style.css.tpl "$SCRATCH/style.css"
+plan "$CFG/waybar/style.css" "$SCRATCH/style.css" 644
+
+R mako.conf.tpl "$SCRATCH/mako.conf"
+plan "$CFG/mako/config" "$SCRATCH/mako.conf" 644
+
+R waybar-colors.json.tpl "$SCRATCH/waybar-colors.json"
+plan "$CFG/waybar/colors.json" "$SCRATCH/waybar-colors.json" 644
+
+if [ "$NO_WBCFG" -eq 1 ]; then
+  plan_text "$CFG/waybar/config.jsonc" "skip (--no-waybar-config)" ""
+else
+  R waybar-config.jsonc.tpl "$SCRATCH/waybar-config.jsonc"
+  plan "$CFG/waybar/config.jsonc" "$SCRATCH/waybar-config.jsonc" 644
+fi
+
+plan_text "$CFG/waybar/assets/gentoo-current.png" "asset" "logo grande del tema"
+R kitty-colors.conf.tpl "$SCRATCH/kitty.conf"
+plan "$CFG/kitty/themes/$TEMA.conf" "$SCRATCH/kitty.conf" 644
+plan "$CFG/kitty/themes/current.conf" "$SCRATCH/kitty.conf" 644
+if [ "$NO_KITTY" -eq 1 ]; then
+  plan_text "$CFG/kitty/font.conf" "skip (--no-kitty)" ""
+else
+  R kitty-font.conf.tpl "$SCRATCH/kitty-font.conf"
+  plan "$CFG/kitty/font.conf" "$SCRATCH/kitty-font.conf" 644
+fi
+
+# herdr: splice sobre una copia (el destino real se toca solo con --go)
+R herdr-theme.toml.tpl "$SCRATCH/herdr.section"
+if [ -f "$CFG/herdr/config.toml" ]; then
+  cp "$CFG/herdr/config.toml" "$SCRATCH/herdr.out"
+  $RENDER --strict --mode splice --section theme --palette "$P" \
+    --tpl "$THEMES_DIR/tpl/herdr-theme.toml.tpl" --out "$SCRATCH/herdr.out"
+  plan "$CFG/herdr/config.toml" "$SCRATCH/herdr.out" "$(stat -c %a "$CFG/herdr/config.toml")"
+else
+  plan "$CFG/herdr/config.toml" "$SCRATCH/herdr.section" 644
+fi
+
+# --- btop -----------------------------------------------------------------
+set_btop_key() { # <valor de color_theme> <salida>
+  printf 'color_theme = "%s"\n' "$1" > "$SCRATCH/key.tpl"
+  if [ -f "$CFG/btop/btop.conf" ]; then
+    cp "$CFG/btop/btop.conf" "$2"
+    $RENDER --mode key --section color_theme --palette "$P" \
+      --tpl "$SCRATCH/key.tpl" --out "$2"
+  else
+    $RENDER --palette "$P" --tpl "$SCRATCH/key.tpl" --out "$2"
+  fi
+}
+if [ "$TEMA" = "bw" ]; then
+  # B1: volver a bw restaura el color_theme del fixture ("mono")
+  BW_BT="$(sed -n 's/^color_theme = "\([^"]*\)"/\1/p' "$THEMES_DIR/bw/expected/btop.conf")"
+  [ -n "$BW_BT" ] || { echo "no pude leer color_theme del fixture bw" >&2; exit 1; }
+  set_btop_key "$BW_BT" "$SCRATCH/btop.conf"
+  plan "$CFG/btop/btop.conf" "$SCRATCH/btop.conf" "$(stat -c %a "$CFG/btop/btop.conf" 2>/dev/null || echo 644)"
+  plan_text "$CFG/btop/themes/bw.theme" "no-op (bw)" "bw no instala tema propio (queda $BW_BT.theme)"
+else
+  R btop.theme.tpl "$SCRATCH/btop.theme"
+  plan "$CFG/btop/themes/$TEMA.theme" "$SCRATCH/btop.theme" 644
+  set_btop_key "$TEMA" "$SCRATCH/btop.conf"
+  plan "$CFG/btop/btop.conf" "$SCRATCH/btop.conf" "$(stat -c %a "$CFG/btop/btop.conf" 2>/dev/null || echo 644)"
+fi
+
+# --- yazi / cava / opencode ----------------------------------------------
+if [ "$TEMA" = "bw" ]; then
+  if [ -e "$CFG/yazi/theme.toml" ]; then
+    plan_remove "$CFG/yazi/theme.toml"
+  else
+    plan_text "$CFG/yazi/theme.toml" "no-op (bw)" "no existe; nada que borrar"
+  fi
+  plan_text "$CFG/cava/themes/bw" "no-op (bw)" "sin binario cava; bw no crea tema"
+else
+  R yazi-theme.toml.tpl "$SCRATCH/theme.toml"
+  plan "$CFG/yazi/theme.toml" "$SCRATCH/theme.toml" 644
+  R cava-colors.tpl "$SCRATCH/cava"
+  plan "$CFG/cava/themes/$TEMA" "$SCRATCH/cava" 644
+  plan_text "$CFG/cava/config" "clave (insertar)" "theme = $CFG/cava/themes/$TEMA"
+fi
+plan_text "$CFG/opencode/cli.json" "system" "OpenCode hereda la paleta de la terminal"
+
+if [ "$NO_BASH" -eq 1 ]; then
+  plan_text "$CFG/bash/prompt.sh" "skip (--no-bash)" ""
+else
+  R bash-prompt.sh.tpl "$SCRATCH/prompt.sh"
+  plan "$CFG/bash/prompt.sh" "$SCRATCH/prompt.sh" 644
+fi
+
+if [ "$NO_ROLIGHT" -eq 1 ]; then
+  plan_text "$CFG/rolight/theme.css" "skip (--no-rolight)" ""
+else
+  R rolight-theme.css.tpl "$SCRATCH/rolight.css"
+  plan "$CFG/rolight/theme.css" "$SCRATCH/rolight.css" 644
+fi
+
+if [ "$NO_ZEN" -eq 1 ]; then
+  plan_text "zen/userChrome.css" "skip (--no-zen)" ""
+elif [ -n "$ZEN_DIR" ]; then
+  R zen-userchrome.css.tpl "$SCRATCH/zen-userChrome.css"
+  plan "$ZEN_DIR/userChrome.css" "$SCRATCH/zen-userChrome.css" "$(stat -c %a "$ZEN_DIR/userChrome.css")"
+  R zen-usercontent.css.tpl "$SCRATCH/zen-userContent.css"
+  plan "$ZEN_DIR/userContent.css" "$SCRATCH/zen-userContent.css" 644
+else
+  plan_text "zen/userChrome.css" "skip" "sin perfil Zen con chrome/userChrome.css"
+fi
+
+# --- wallpaper ------------------------------------------------------------
+if [ "$NO_WP" -eq 0 ]; then
+  plan_text "$PICTURES/$POOL" "pool (P2)" "wallpaper-rotate pool $POOL && wallpaper-rotate next"
+fi
+
+if [ "$DRY" -eq 1 ]; then
+  if [ "$NO_KB" -eq 1 ]; then echo "kb: skipped (--no-kb)"; else kb_step plan || true; fi
+  if [ "$NO_KITTY" -eq 1 ]; then
+    echo "kitty: skipped (--no-kitty)"
+  else
+    echo "kitty: set-colors --all --configured $CFG/kitty/themes/current.conf (si hay kitty viva)"
+  fi
+fi
+
+echo
+echo "=== diff -u ==="
+for f in "${files[@]}"; do
+  dest="${f%%|*}"; rest="${f#*|}"; src="${rest%%|*}"
+  if [ "$src" = "REMOVE" ]; then
+    printf '## %s: REMOVE\n' "${dest/#$HOME/~}"
+    diff -u --label "$dest" --label "borrado por bw" "$dest" /dev/null || true
+    echo
+    continue
+  fi
+  if same_file "$dest" "$src"; then
+    printf '## %s: sin cambios\n' "${dest/#$HOME/~}"
+  else
+    printf '## %s\n' "${dest/#$HOME/~}"
+    if [ -f "$dest" ]; then
+      diff -u --label "$dest" --label "render $TEMA" "$dest" "$src" || true
+    else
+      diff -u --label "$dest (no existe)" --label "render $TEMA" /dev/null "$src" || true
+    fi
+  fi
+  echo
+done
+
+if [ "$DRIFT" -eq 1 ] && [ "$FORCE" -eq 0 ]; then
+  echo "deriva detectada: usá --force para pisar cambios manuales o theme-restore." >&2
+  exit 3
+fi
+
+if [ "$DRY" -eq 1 ]; then
+  echo "dry-run: nada escrito. Usá --go para aplicar."
+  exit 0
+fi
+
+# --- aplicar (solo --go) --------------------------------------------------
+# fixture del teclado en el primer apply, antes del backup
+if [ "$NO_KB" -eq 0 ] && [ ! -f "$STATE/kb.json" ]; then
+  if kb_capture "$STATE/kb.json"; then
+    echo "kb: fixture capturado en $STATE/kb.json"
+  fi
+fi
+
+if ! kitty_ensure_all; then
+  echo "kitty: no pude dejar los 4 temas (sigo)" >&2
+fi
+
+RUNNING_BEFORE=""
+for a in waybar mako herdr btop cava; do
+  pgrep -x "$a" >/dev/null 2>&1 && RUNNING_BEFORE+="$a "
+done
+lock_acquire || exit 4
+
+if [ "$RESTART_FOOT" -eq 1 ] && compgen -G "${XDG_RUNTIME_DIR:-/tmp}/foot-*.sock" >/dev/null; then
+  echo "foot server detectado (foot-*.sock): las terminales nuevas tampoco cambian hasta reiniciar el server; --restart-foot no está implementado acá" >&2
+fi
+
+# B3: estado incluido en el backup (relpaths calificados)
+BK_RELS=(
+  "@state/foot.ini" "@state/current" "@state/last-apply.json" "@state/kb.json"
+  "@cfg/waybar/style.css" "@cfg/mako/config" "@cfg/herdr/config.toml"
+  "@cfg/btop/btop.conf" "@cfg/btop/themes/$TEMA.theme"
+  "@cfg/yazi/theme.toml" "@cfg/cava/config" "@cfg/cava/themes/$TEMA"
+  "@cfg/kitty/themes/$TEMA.conf" "@cfg/kitty/themes/current.conf"
+  "@cfg/kitty/themes/bw.conf" "@cfg/kitty/themes/blade-1982.conf"
+  "@cfg/kitty/themes/blade-2049.conf"
+  "@cfg/kitty/scanlines.png" "@cfg/kitty/font.conf"
+  "@cfg/rolight/theme.css" "@cfg/bash/prompt.sh" "@cfg/waybar/colors.json"
+)
+if [ -n "$ZEN_DIR" ]; then
+  BK_RELS+=("@cfg/${ZEN_DIR#"$CFG"/}/userChrome.css" "@cfg/${ZEN_DIR#"$CFG"/}/userContent.css")
+fi
+BK="$(backup_create "$(cat "$STATE/current" 2>/dev/null || echo none)" "$TEMA" "${BK_RELS[@]}")" || exit 3
+
+# B2: cualquier error después del backup revierte y sale 4
+trap 'rc=$?; echo "theme-apply: fallo (rc=$rc); rollback" >&2; bash "$BK/rollback.sh" >/dev/null 2>&1 || true; exit 4' ERR
+
+: > "$SCRATCH/shas.tsv"
+for f in "${files[@]}"; do
+  dest="${f%%|*}"; rest="${f#*|}"; src="${rest%%|*}"; mode="${rest#*|}"
+  if [ "$src" = "REMOVE" ]; then
+    rm -f "$dest"
+    continue
+  fi
+  install_atomic "$src" "$dest" "$mode"
+  case "$dest" in
+    "$CFG"/*) rel="@cfg/${dest#"$CFG"/}" ;;
+    "$STATE"/*) rel="@state/${dest#"$STATE"/}" ;;
+    *) rel="" ;;
+  esac
+  [ -n "$rel" ] && backup_set_new "$BK" "$rel" "$(sha "$dest")"
+  printf '%s\t%s\n' "$dest" "$(sha "$dest")" >> "$SCRATCH/shas.tsv"
+done
+
+RELOAD_RC=0
+if ! reload_all; then RELOAD_RC=1; fi
+if [ "$RELOAD_RC" -ne 0 ] || ! post_check "$RUNNING_BEFORE"; then
+  echo "recarga/post-check falló: rollback" >&2
+  bash "$BK/rollback.sh" >/dev/null 2>&1 || true
+  exit 4
+fi
+
+if [ "$NO_BASH" -eq 1 ]; then
+  echo "bash: skipped (--no-bash)"
+else
+  echo "bash: prompt.sh escrito (aplica a shells nuevas; las abiertas no recargan)"
+fi
+
+ROLIGHT_STATUS=off
+if [ "$NO_ROLIGHT" -eq 1 ]; then
+  echo "rolight: skipped (--no-rolight)"
+elif pgrep -f 'rolight[.]py' >/dev/null 2>&1; then
+  pkill -f 'rolight[.]py' >/dev/null 2>&1 || true
+  ROLIGHT_STATUS=applied
+  echo "rolight: theme.css escrito; panel cerrado (la próxima apertura usa el tema)"
+else
+  ROLIGHT_STATUS=skipped; echo "rolight: theme.css escrito; skipped (no estaba corriendo)"
+fi
+
+ZEN_STATUS=off
+if [ "$NO_ZEN" -eq 1 ]; then
+  echo "zen: skipped (--no-zen)"
+elif [ -n "$ZEN_DIR" ]; then
+  ZEN_STATUS=applied
+  echo "zen: userChrome/userContent escritos; requiere reiniciar Zen (no recarga CSS en caliente)"
+else
+  ZEN_STATUS=skipped; echo "zen: skipped (sin perfil con chrome/userChrome.css)"
+fi
+
+if [ -f "$CFG/opencode/cli.json" ]; then
+  _oc=$(python3 - "$CFG/opencode/cli.json" <<'PYOC'
+import json,sys
+d=json.load(open(sys.argv[1]))
+print((d.get("theme") or {}).get("name",""))
+PYOC
+)
+  if [ "$_oc" = "system" ]; then
+    echo "opencode: system (hereda la terminal; /themes o reinicio de TUI para re-leer)"
+  else
+    echo "opencode: aviso: cli.json theme.name=$_oc (se esperaba system)" >&2
+  fi
+fi
+
+KITTY_STATUS=off
+if [ "$NO_KITTY" -eq 1 ]; then
+  echo "kitty: skipped (--no-kitty)"
+elif ! command -v kitty >/dev/null 2>&1; then
+  KITTY_STATUS=skipped; echo "kitty: skipped (kitty ausente)"
+elif kitty_sock="$(kitty_live_socket)"; then
+  if [ -n "$kitty_sock" ]; then
+    KITTY_LISTEN_ON="unix:$kitty_sock" kitty @ set-colors --all --configured "$CFG/kitty/themes/current.conf" >/dev/null 2>&1
+  else
+    kitty @ set-colors --all --configured "$CFG/kitty/themes/current.conf" >/dev/null 2>&1
+  fi
+  if [ "$?" -eq 0 ]; then
+    KITTY_STATUS=applied; echo "kitty: set-colors OK"
+  else
+    KITTY_STATUS=skipped; echo "kitty: set-colors falló (skipped)"
+  fi
+else
+  KITTY_STATUS=skipped; echo "kitty: skipped (sin kitty viva)"
+fi
+if [ "$NO_KITTY" -eq 0 ]; then
+  for _s in /tmp/kitty-*; do
+    [ -S "$_s" ] || continue
+    _pid="${_s##*-}"
+    kill -USR1 "$_pid" 2>/dev/null && echo "kitty: SIGUSR1 $_pid (fuente recargada)"
+  done
+fi
+
+KB_STATUS=off
+if [ "$NO_KB" -eq 1 ]; then
+  echo "kb: skipped (--no-kb)"
+else
+  kb_rc=0
+  kb_step apply || kb_rc=$?
+  if [ "$kb_rc" -eq 0 ]; then KB_STATUS=applied; else KB_STATUS=skipped; fi
+fi
+
+WP_STATUS=off
+if [ "$NO_WP" -eq 1 ]; then
+  WP_STATUS="skipped(--no-wallpaper)"
+elif ! command -v wallpaper-rotate >/dev/null 2>&1; then
+  WP_STATUS="skipped(sin wallpaper-rotate)"
+else
+  wallpaper-rotate pool "$POOL" >/dev/null 2>&1 || true
+  wp_l="$(sed -n 's/^x_wp_first_landscape=//p' "$P")"
+  wp_p="$(sed -n 's/^x_wp_first_portrait=//p' "$P")"
+  if [ -n "$wp_l" ] && [ -n "$wp_p" ]; then
+    wallpaper-rotate pick-lr "$wp_l" "$wp_p" >/tmp/.theme-wp.err 2>&1 || wallpaper-rotate next >/tmp/.theme-wp.err 2>&1
+    wp_rc=$?
+  else
+    wallpaper-rotate next >/tmp/.theme-wp.err 2>&1
+    wp_rc=$?
+  fi
+  if [ "$wp_rc" -eq 0 ]; then WP_STATUS=applied
+  else WP_STATUS="skipped(falló wallpaper-rotate)"; echo "wallpaper: falló ($(head -1 /tmp/.theme-wp.err))" >&2; fi
+  rm -f /tmp/.theme-wp.err
+fi
+mkdir -p "$STATE"
+echo "$TEMA" > "$STATE/current"
+python3 - "$STATE/last-apply.json" "$TEMA" "$POOL" "$BK" "$SCRATCH/shas.tsv" "$REPO_ROOT" "$KB_STATUS" "$KITTY_STATUS" "$ZEN_STATUS" "$ROLIGHT_STATUS" "$WP_STATUS" <<'PY'
+import json, subprocess, sys, time
+from pathlib import Path
+out, tema, pool, bk, shas, repo, kb, kitty, zen, rolight, wp = sys.argv[1:12]
+files = {}
+for line in Path(shas).read_text().splitlines():
+    if "\t" in line:
+        path, h = line.split("\t", 1)
+        files[path] = h
+rev = subprocess.run(["git", "-C", repo, "rev-parse", "--short", "HEAD"],
+                     capture_output=True, text=True).stdout.strip() or "none"
+Path(out).write_text(json.dumps({
+    "tema": tema, "pool": pool,
+    "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    "backup": bk, "repo_rev": rev, "kb": kb, "kitty": kitty, "zen": zen, "rolight": rolight, "wallpaper": wp, "files": files,
+}, indent=2) + "\n")
+PY
+trap - ERR
+
+"$BINDIR/theme-borders" --go "$TEMA" >/dev/null 2>&1 || true
+
+echo "aplicado: $TEMA (backup: ${BK/#$HOME/~})"

@@ -1,96 +1,161 @@
-#!/bin/sh
-# ─── EDITÁ ESTO ───
+# qwertywm — config para Javi (port de ~/.config/sway/config, dic 2026)
 mod=Super
+alt=Alt
 terminal=kitty
-launcher=fuzzel
-mon_left="HDMI-A-1"
-mon_right="DP-1"
-# ─────────────────
+bin=/home/ldgnu/.local/bin
 
-# Monitores
-wlr-randr --output HDMI-A-1 --mode 1920x1080 --pos 0,0
-wlr-randr --output DP-1 --mode 1920x1080 --pos 1920,0 --transform 90
-
+# ── Apariencia ──
 qwertywmctl set border-width 2
-qwertywmctl set border-color-focused   0x00aa00ff
-qwertywmctl set border-color-unfocused 0x555555ff
+qwertywmctl set border-color-focused 0xffffff
+qwertywmctl set border-color-unfocused 0x333333
+qwertywmctl set border-color-urgent 0xffffff
 qwertywmctl set smart-borders on
-qwertywmctl set gaps 4 8
+qwertywmctl set gaps 2 2
 qwertywmctl set smart-gaps on
 qwertywmctl set main-ratio 0.5
 qwertywmctl set main-count 1
 qwertywmctl set main-location left
-qwertywmctl set focus-follows-cursor on
+qwertywmctl set focus-follows-cursor off
+qwertywmctl set xcursor-theme Bibata-Modern-Ice 24
 qwertywmctl workspace-mode independent
-qwertywmctl keyboard-layout us
+qwertywmctl keyboard-layout -model pc105 -variant deadtilde latam
 
-qwertywmctl bind $mod+Return  spawn $terminal
-qwertywmctl bind $mod+d  spawn $launcher
-qwertywmctl bind $mod+y  spawn "kitty --title yazi yazi"
-qwertywmctl bind $mod+b  spawn qutebrowser
-qwertywmctl bind $mod+q  close
-qwertywmctl bind $mod+Escape  exit
-qwertywmctl bind $mod+Shift+r  reload-config
+# ── Terminal y apps TUI ──
+qwertywmctl bind $mod+Return spawn $terminal
+qwertywmctl bind $mod+Shift+Return spawn $bin/wmenu-run
+qwertywmctl bind $mod+e spawn $terminal -e $bin/sway-files
+qwertywmctl bind $mod+c spawn $bin/sway-clipboard
+qwertywmctl bind $mod+d spawn $bin/rolight
+qwertywmctl bind $mod+Shift+d spawn $bin/wmenu-drun
+qwertywmctl bind $mod+p spawn $terminal -e $bin/sway-audio
+qwertywmctl bind $mod+n spawn $terminal -e $bin/sway-wifi
+qwertywmctl bind $mod+b spawn $terminal --class bluetui --title bluetui -e bluetui
+qwertywmctl bind $mod+m spawn $terminal -e python3 -q
+qwertywmctl bind $mod+y spawn $bin/subs-tui
+qwertywmctl bind $mod+Alt+y spawn $bin/sway-yt --fs
+qwertywmctl bind $mod+Ctrl+y spawn $bin/sway-yt --enqueue
+qwertywmctl bind $mod+Shift+i spawn $terminal -e nvim /home/ldgnu/.config/qwertywm/config
+qwertywmctl bind $mod+Shift+n spawn $terminal -e $bin/sway-outputs
+qwertywmctl bind $mod+Shift+o spawn $bin/qwerty-display
+qwertywmctl bind $mod+Ctrl+o spawn $bin/qwerty-display toggle
+qwertywmctl bind $alt+a spawn $terminal --class pulsemixer --title pulsemixer -e pulsemixer
+qwertywmctl bind $mod+u spawn $terminal ncpamixer
+qwertywmctl bind $mod+o spawn $bin/ocio
+qwertywmctl bind $alt+space spawn $bin/hex dictation start
+qwertywmctl bind $alt+Shift+space spawn $bin/hex dictation stop
+qwertywmctl bind $alt+Shift+x spawn $bin/hex app
 
-qwertywmctl bind $mod+j  focus next
-qwertywmctl bind $mod+k  focus prev
-qwertywmctl bind $mod+h  focus prev
-qwertywmctl bind $mod+l  focus next
+# ── Capturas ──
+qwertywmctl bind Print spawn $bin/sway-shot area
+qwertywmctl bind $mod+i spawn $bin/sway-shot area
+qwertywmctl bind $mod+Ctrl+i spawn $bin/sway-shot screen
 
-qwertywmctl bind $mod+space  cycle-layout monocle,left,top
-qwertywmctl bind $mod+v      cycle-layout left,top
-qwertywmctl bind $mod+f      toggle-fullscreen
-qwertywmctl bind $mod+Shift+space  toggle-float
+# ── Wallpapers ──
+qwertywmctl bind $alt+Shift+Left spawn $bin/wallpaper-rotate prev
+qwertywmctl bind $alt+Shift+Right spawn $bin/wallpaper-rotate next
+qwertywmctl bind $alt+Shift+h spawn $bin/wallpaper-rotate delete
 
-qwertywmctl bind $mod+Ctrl+h spawn "qwertywmctl resize horizontal 10"
-qwertywmctl bind $mod+Ctrl+l spawn "qwertywmctl resize horizontal -10"
-qwertywmctl bind $mod+Ctrl+j spawn "qwertywmctl resize vertical 10"
-qwertywmctl bind $mod+Ctrl+k spawn "qwertywmctl resize vertical -10"
+# ── Notificaciones / tema ──
+qwertywmctl bind $mod+Shift+p spawn makoctl dismiss --all
+qwertywmctl bind $mod+Shift+y spawn $bin/sway-yt
+qwertywmctl bind $mod+Shift+u spawn makoctl mode -t do-not-disturb
+qwertywmctl bind $mod+Shift+t spawn $bin/theme-cycle
 
-qwertywmctl bind $mod+w  focus-output $mon_left
-qwertywmctl bind $mod+e  focus-output $mon_right
-qwertywmctl bind $mod+Shift+Tab  send-to-output next
-qwertywmctl bind $mod+Tab        focus-output next
+# ── Sesión ──
+qwertywmctl bind $mod+Escape spawn $bin/sway-power
+qwertywmctl bind $mod+Ctrl+Escape spawn swaylock -f -c 000000
+qwertywmctl bind $mod+Shift+Escape spawn $bin/sway-awake toggle
+qwertywmctl bind $mod+Shift+c spawn qwertywmctl reload-config
+qwertywmctl bind $mod+Shift+r spawn qwertywmctl reload-config
+qwertywmctl bind $mod+q close
 
-# HDMI-A-1: Super+1..0 = workspaces 1-10 (siempre en HDMI)
+# ── Foco / layout / ventanas ──
+qwertywmctl bind $mod+h focus prev
+qwertywmctl bind $mod+k focus prev
+qwertywmctl bind $mod+j focus next
+qwertywmctl bind $mod+l focus next
+qwertywmctl bind $mod+Left focus prev
+qwertywmctl bind $mod+Up focus prev
+qwertywmctl bind $mod+Down focus next
+qwertywmctl bind $mod+Right focus next
+qwertywmctl bind $mod+Shift+h swap prev
+qwertywmctl bind $mod+Shift+k swap prev
+qwertywmctl bind $mod+Shift+j swap next
+qwertywmctl bind $mod+Shift+l swap next
+qwertywmctl bind $mod+space cycle-layout monocle,left,top
+qwertywmctl bind $mod+v cycle-layout left,top
+qwertywmctl bind $mod+f toggle-fullscreen
+qwertywmctl bind $mod+Shift+space toggle-float
+qwertywmctl bind $mod+Ctrl+h spawn "qwertywmctl set main-ratio -0.05"
+qwertywmctl bind $mod+Ctrl+l spawn "qwertywmctl set main-ratio +0.05"
+qwertywmctl bind $mod+Ctrl+j spawn "qwertywmctl resize vertical -10"
+qwertywmctl bind $mod+Ctrl+k spawn "qwertywmctl resize vertical 10"
+qwertywmctl bind $alt+Tab view next
+qwertywmctl bind $alt+Shift+Tab view prev
+
+# ── Workspaces: Super+1..0 = 1-10 (HDMI-A-1), Alt+1..0 = 11-20 (DP-3) ──
 for i in 1 2 3 4 5 6 7 8 9; do
-    qwertywmctl bind $mod+$i spawn "qwertywmctl focus-output HDMI-A-1 && qwertywmctl view $i"
-    qwertywmctl bind $mod+Shift+$i spawn "qwertywmctl focus-output HDMI-A-1 && qwertywmctl send $i"
-done
-qwertywmctl bind $mod+0 spawn "qwertywmctl focus-output HDMI-A-1 && qwertywmctl view 10"
-qwertywmctl bind $mod+Shift+0 spawn "qwertywmctl focus-output HDMI-A-1 && qwertywmctl send 10"
-
-# DP-1: Alt+1..0 = workspaces 11-20 (siempre en DP)
-for i in 1 2 3 4 5 6 7 8 9; do
+    qwertywmctl bind $mod+$i spawn "$bin/qwertywm-ws view $i"
+    qwertywmctl bind $mod+Shift+$i spawn "$bin/qwertywm-ws send $i"
+    qwertywmctl bind $mod+Ctrl+$i spawn "$bin/qwertywm-ws move $i"
     n=$((i + 10))
-    qwertywmctl bind Alt+$i spawn "qwertywmctl focus-output DP-1 && qwertywmctl view $n"
-    qwertywmctl bind Alt+Shift+$i spawn "qwertywmctl focus-output DP-1 && qwertywmctl send $n"
+    qwertywmctl bind $alt+$i spawn "$bin/qwertywm-ws view $n"
+    qwertywmctl bind $alt+Shift+$i spawn "$bin/qwertywm-ws send $n"
+    qwertywmctl bind $alt+Ctrl+$i spawn "$bin/qwertywm-ws move $n"
 done
-qwertywmctl bind Alt+0 spawn "qwertywmctl focus-output DP-1 && qwertywmctl view 20"
-qwertywmctl bind Alt+Shift+0 spawn "qwertywmctl focus-output DP-1 && qwertywmctl send 20"
+qwertywmctl bind $mod+0 spawn "$bin/qwertywm-ws view 10"
+qwertywmctl bind $mod+Shift+0 spawn "$bin/qwertywm-ws send 10"
+qwertywmctl bind $mod+Ctrl+0 spawn "$bin/qwertywm-ws move 10"
+qwertywmctl bind $alt+0 spawn "$bin/qwertywm-ws view 20"
+qwertywmctl bind $alt+Shift+0 spawn "$bin/qwertywm-ws send 20"
+qwertywmctl bind $alt+Ctrl+0 spawn "$bin/qwertywm-ws move 20"
 
-qwertywmctl bind $mod+z  spawn "playerctl play-pause"
-qwertywmctl bind $mod+x  spawn "playerctl next"
-qwertywmctl bind XF86AudioRaiseVolume spawn "pamixer -i 5"
-qwertywmctl bind XF86AudioLowerVolume spawn "pamixer -d 5"
-qwertywmctl bind XF86AudioMute        spawn "pamixer -t"
+# ── Teclado (latam deadtilde / us intl) ──
+qwertywmctl bind $mod+Shift+s spawn $bin/qwerty-kbd-set latam
+qwertywmctl bind $mod+Shift+e spawn $bin/qwerty-kbd-set us
 
-qwertywmctl bind $mod+u  spawn kitty ncpamixer
-qwertywmctl bind $mod+o  spawn pavucontrol
+# ── Audio / multimedia / brillo ──
+qwertywmctl bind XF86AudioRaiseVolume spawn pactl set-sink-volume @DEFAULT_SINK@ +5%
+qwertywmctl bind XF86AudioLowerVolume spawn pactl set-sink-volume @DEFAULT_SINK@ -5%
+qwertywmctl bind XF86AudioMute spawn pactl set-sink-mute @DEFAULT_SINK@ toggle
+qwertywmctl bind XF86AudioMicMute spawn pactl set-source-mute @DEFAULT_SOURCE@ toggle
+qwertywmctl bind $alt+equal spawn pactl set-sink-volume @DEFAULT_SINK@ +5%
+qwertywmctl bind $alt+minus spawn pactl set-sink-volume @DEFAULT_SINK@ -5%
+qwertywmctl bind $alt+Shift+m spawn pactl set-sink-mute @DEFAULT_SINK@ toggle
+qwertywmctl bind XF86AudioPlay spawn playerctl play-pause
+qwertywmctl bind XF86AudioNext spawn playerctl next
+qwertywmctl bind XF86AudioPrev spawn playerctl previous
+qwertywmctl bind $alt+l spawn playerctl play-pause
+qwertywmctl bind $alt+j spawn playerctl previous
+qwertywmctl bind $alt+k spawn playerctl next
+qwertywmctl bind XF86MonBrightnessUp spawn brightnessctl set 5%+
+qwertywmctl bind XF86MonBrightnessDown spawn brightnessctl set 5%-
 
-qwertywmctl bind $mod+Shift+u  spawn kitty bluetuith
-qwertywmctl bind $mod+Shift+b  spawn blueman-manager
+# ── OpenWiz (luces WiZ, capa Super+Alt) ──
+qwertywmctl bind $mod+$alt+1 spawn $bin/openwiz key preset:1
+qwertywmctl bind $mod+$alt+2 spawn $bin/openwiz key preset:2
+qwertywmctl bind $mod+$alt+3 spawn $bin/openwiz key preset:3
+qwertywmctl bind $mod+$alt+4 spawn $bin/openwiz key preset:4
+qwertywmctl bind $mod+$alt+5 spawn $bin/openwiz key preset:5
+qwertywmctl bind $mod+$alt+6 spawn $bin/openwiz key preset:6
+qwertywmctl bind $mod+$alt+7 spawn $bin/openwiz key preset:7
+qwertywmctl bind $mod+$alt+8 spawn $bin/openwiz key preset:8
+qwertywmctl bind $mod+$alt+9 spawn $bin/openwiz key preset:9
+qwertywmctl bind $mod+$alt+0 spawn $bin/openwiz --quiet temp 4000
+qwertywmctl bind $mod+$alt+t spawn $bin/openwiz key toggle
+qwertywmctl bind $mod+$alt+o spawn $bin/openwiz --quiet off
+qwertywmctl bind $mod+$alt+f spawn $bin/openwiz key flash
+qwertywmctl bind $mod+$alt+Return spawn $terminal --class openwiz -e $bin/openwiz
 
-qwertywmctl bind $mod+c  spawn "kitty cliphist list | fuzzel | cliphist decode | wl-copy"
-
-qwertywmctl bind Print          spawn "grim -g \"\$(slurp)\" - | wl-copy"
-qwertywmctl bind $mod+Shift+p   spawn "grim -g \"\$(slurp)\" - | swappy -f -"
-
-qwertywmctl bind $mod+Shift+l  spawn hyprlock
-
-qwertywmctl bind-pointer $mod+Left  move
-qwertywmctl bind-pointer $mod+Right resize
-
-qwertywmctl rule add -app-id pavucontrol float
+# ── Reglas de ventanas ──
+qwertywmctl rule add -app-id pulsemixer float
 qwertywmctl rule add -title ncpamixer float
-qwertywmctl rule add -title bluetuith float
+qwertywmctl rule add -app-id bluetui float
+qwertywmctl rule add -app-id openwiz float
+qwertywmctl rule add -app-id openbroadlink float
+qwertywmctl rule add -app-id mpv-float float
+qwertywmctl rule add -app-id gcr-prompter float
+qwertywmctl rule add -app-id mpv workspace 4
+
+qwertywmctl bind-pointer $mod+Left move
+qwertywmctl bind-pointer $mod+Right resize

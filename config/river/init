@@ -3,28 +3,50 @@ export XDG_CURRENT_DESKTOP=qwertywm
 export XDG_SESSION_DESKTOP=qwertywm
 export DESKTOP_SESSION=qwertywm
 export MOZ_ENABLE_WAYLAND=1
+export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:/opt/bin"
 unset LD_PRELOAD
+mkdir -p "$HOME/.cache/qwertywm" "$HOME/.local/state"
 
-# ─── MONITORES ───
-wlr-randr --output HDMI-A-1 --mode 1920x1080 --pos 0,0
-wlr-randr --output DP-1 --mode 1920x1080 --pos 1920,0 --transform 90
+# Monitores (wlr-randr), en primer plano para que los outputs estén listos
+"$HOME/.local/bin/qwerty-monitors" apply >/dev/null 2>&1
 
-# ─── APPS DE FONDO ───
-waybar &
-wl-paste --watch cliphist store &
-mako &
+# Apps de fondo
+gentoo-pipewire-launcher >/dev/null 2>&1 &
+"$HOME/.local/bin/hex" start >/dev/null 2>&1 &
+mako >/dev/null 2>&1 &
+"$HOME/.local/bin/rolight" --daemon >/dev/null 2>&1 &
+wl-paste --watch cliphist store >/dev/null 2>&1 &
+"$HOME/.local/bin/openwiz-bg.sh" >/dev/null 2>&1 &
+openbroadlink automation run >/dev/null 2>&1 &
+"$HOME/.local/bin/yt-bridge" >/dev/null 2>&1 &
+/usr/libexec/xdg-desktop-portal-wlr >/dev/null 2>&1 &
+/usr/libexec/xdg-desktop-portal-gtk >/dev/null 2>&1 &
 
-# ─── QWERTYWM ───
-qwertywm &
-qwertywmctl wait-for-socket
-. ~/.config/qwertywm/config
+# Window manager
+qwertywm >"$HOME/.cache/qwertywm/qwertywm.log" 2>&1 &
+qwertywmctl wait-for-socket 10
+. "$HOME/.config/qwertywm/config"
+printf 'latam\n' > "$HOME/.cache/qwertywm/kbd"
 
-# ─── WORKSPACES INICIALES ───
-# HDMI-A-1 (izquierda, principal): workspaces 1-10
-# DP-1 (derecha, secundario): workspaces 11-20
-qwertywmctl focus-output HDMI-A-1
-qwertywmctl view 1
-qwertywmctl focus-output DP-1
-qwertywmctl view 11
-qwertywmctl focus-output HDMI-A-1
-qwertywmctl view 1
+# Waybar (config actual ~/.config/waybar)
+"$HOME/.local/bin/bar-start" >/dev/null 2>&1 &
+
+# Bordes del tema + wallpapers
+"$HOME/.local/bin/theme-borders" --go >/dev/null 2>&1 &
+sleep 0.6
+"$HOME/.local/bin/wallpaper-rotate" restore >/dev/null 2>&1 &
+
+# Workspaces iniciales: 1 en el primario y 11 en el secundario
+"$HOME/.local/bin/qwertywm-ws" view 1
+"$HOME/.local/bin/qwertywm-ws" view 11
+"$HOME/.local/bin/qwertywm-ws" view 1
+
+# Watcher de hotplug de monitores
+"$HOME/.local/bin/qwerty-hotplug" >/dev/null 2>&1 &
+
+# Idle
+swayidle -w \
+    timeout 900 'swaylock -f -c 000000' \
+    timeout 905 "$HOME/.local/bin/qwerty-outputs-power off" \
+    resume "$HOME/.local/bin/qwerty-outputs-power on" \
+    before-sleep 'swaylock -f -c 000000' >/dev/null 2>&1 &

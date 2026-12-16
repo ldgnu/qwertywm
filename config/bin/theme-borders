@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# theme-borders — colores de borde de sway desde la paleta activa.
+#
+#   theme-borders [--dry-run|--go] [tema]
+#
+# Dry-run por defecto: imprime los swaymsg y NO los ejecuta.
+# --go ejecuta (runtime, efímero; al reiniciar sway vuelve al config).
+set -euo pipefail
+SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+for _lib in "$SELF_DIR/../lib/theme-lib.sh" \
+            "${XDG_DATA_HOME:-$HOME/.local/share}/qwerty-themes/themes/lib/theme-lib.sh"; do
+  if [ -f "$_lib" ]; then . "$_lib"; break; fi
+done
+if [ -z "${THEMES_DIR:-}" ]; then
+  echo "$(basename "$0"): no encuentro theme-lib.sh (repo o instalado)" >&2
+  exit 1
+fi
+
+DRY=1
+TEMA=""
+for a in "$@"; do
+  case "$a" in
+    --dry-run) DRY=1 ;;
+    --go) DRY=0 ;;
+    -*) echo "theme-borders: opción desconocida: $a" >&2; exit 2 ;;
+    *) TEMA="$a" ;;
+  esac
+done
+if [ -z "$TEMA" ]; then
+  TEMA="$(cat "$STATE/current" 2>/dev/null || echo bw)"
+fi
+theme_exists "$TEMA" || { echo "tema desconocido: $TEMA" >&2; exit 2; }
+
+if command -v qwertywmctl >/dev/null 2>&1 && qwertywmctl get state >/dev/null 2>&1; then
+  P="$(theme_palette "$TEMA")"
+  get() { sed -n "s/^$1=//p" "$P"; }
+  col() { printf '0x%s' "${1#\#}"; }   # sin '#'; paleta usa rrggbb sin #
+  accent="$(get accent)"; bg2="$(get bg2)"; alert="$(get alert)"
+  cmds=(
+    "set border-color-focused $(col "$accent")"
+    "set border-color-unfocused $(col "$bg2")"
+    "set border-color-urgent $(col "$alert")"
+  )
+  rc=0
+  for c in "${cmds[@]}"; do
+    if [ "$DRY" -eq 1 ]; then echo "qwertywmctl $c"
+    else qwertywmctl $c >/dev/null || { echo "qwertywmctl falló: $c" >&2; rc=1; }; fi
+  done
+  exit "$rc"
+fi
+
+if ! swaymsg -t get_version >/dev/null 2>&1; then
+  for _s in /run/user/$(id -u)/sway-ipc.*.sock; do
+    if SWAYSOCK="$_s" swaymsg -t get_version >/dev/null 2>&1; then export SWAYSOCK="$_s"; break; fi
+  done
+fi
+swaymsg -t get_version >/dev/null 2>&1 || { echo "theme-borders: sway no responde" >&2; exit 3; }
+
+P="$(theme_palette "$TEMA")"
+get() { sed -n "s/^$1=//p" "$P"; }
+h() { printf '#%s' "${1#\#}"; }
+
+accent="$(get accent)"; bg0="$(get bg0)"; bg1="$(get bg1)"; bg2="$(get bg2)"
+fg="$(get fg)"; muted="$(get muted)"; alert="$(get alert)"; adim="$(get accent_dim)"
+
+cmds=(
+  "client.focused $(h "$accent") $(h "$bg2") $(h "$fg") $(h "$accent") $(h "$accent")"
+  "client.focused_inactive $(h "$bg2") $(h "$bg1") $(h "$muted") $(h "$adim") $(h "$bg2")"
+  "client.unfocused $(h "$bg2") $(h "$bg0") $(h "$muted") $(h "$bg2") $(h "$bg2")"
+  "client.urgent $(h "$alert") $(h "$bg2") $(h "$fg") $(h "$alert") $(h "$alert")"
+  "client.placeholder $(h "$bg1") $(h "$bg0") $(h "$muted") $(h "$bg1") $(h "$bg1")"
+)
+for c in "${cmds[@]}"; do
+  if [ "$DRY" -eq 1 ]; then
+    echo "swaymsg $c"
+  else
+    swaymsg "$c" >/dev/null || { echo "swaymsg falló: $c" >&2; rc=1; }
+  fi
+done
+exit "${rc:-0}"

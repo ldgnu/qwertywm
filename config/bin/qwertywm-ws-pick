@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+# qwertywm-ws-pick — menú wmenu para ver workspaces 1..20 de qwertywm.
+
+import json
+import os
+import subprocess
+import sys
+
+MENU_ARGS = [
+    "wmenu",
+    "-N", "#000000",
+    "-n", "#ffffff",
+    "-M", "#000000",
+    "-m", "#ffffff",
+    "-S", "#ffffff",
+    "-s", "#000000",
+    "-p", "ws",
+    "-l", "20",
+    "-i",
+]
+
+
+def workspace_state():
+    try:
+        p = subprocess.run(
+            ["qwertywmctl", "get", "state"],
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return {}
+    if p.returncode != 0:
+        return {}
+    try:
+        state = json.loads(p.stdout)
+    except ValueError:
+        return {}
+    if not isinstance(state, dict):
+        return {}
+    by_name = {}
+    for ws in state.get("workspaces") or []:
+        if isinstance(ws, dict) and ws.get("name") is not None:
+            by_name[str(ws["name"])] = ws
+    return by_name
+
+
+def ws_script():
+    local = os.path.expanduser("~/.local/bin/qwertywm-ws")
+    if os.path.isfile(local) and os.access(local, os.X_OK):
+        return local
+    return "qwertywm-ws"
+
+
+def main():
+    states = workspace_state()
+    entries = []
+    menu = []
+    for n in range(1, 21):
+        ws = states.get(str(n))
+        exists = ws is not None
+        prefix = "*" if exists else " "
+        extra = ""
+        if exists:
+            try:
+                count = len(ws.get("windows") or [])
+            except TypeError:
+                count = 0
+            extra = "%d vent" % count
+        if exists and ws.get("visible") and ws.get("output"):
+            output = str(ws["output"])
+        else:
+            output = "HDMI" if n <= 10 else "DP"
+        line = "%s %2d  %-7s %s" % (prefix, n, extra, output)
+        menu.append(line)
+        entries.append((line, n))
+
+    text = "\n".join(menu) + "\n"
+    try:
+        p = subprocess.run(
+            [*MENU_ARGS],
+            input=text,
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return 0
+    selected = p.stdout.strip()
+    if not selected:
+        return 0
+
+    chosen = None
+    for line, n in entries:
+        if line.strip() == selected or line == selected:
+            chosen = n
+            break
+    if chosen is None:
+        # Tolerar selección con espacios recortados o prefijo *.
+        cleaned = selected.lstrip("*").split()
+        if cleaned:
+            try:
+                candidate = int(cleaned[0])
+                if 1 <= candidate <= 20:
+                    chosen = candidate
+            except ValueError:
+                pass
+    if chosen is None:
+        return 0
+
+    try:
+        return subprocess.run([ws_script(), "view", str(chosen)]).returncode
+    except OSError:
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

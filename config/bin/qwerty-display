@@ -1,0 +1,620 @@
+#!/usr/bin/env python3
+# qwerty-display — configuración de monitores para qwertywm (wmenu + wlr-randr).
+#
+# Uso:
+#   qwerty-display                       # menú interactivo (wmenu)
+#   qwerty-display list                  # estado actual
+#   qwerty-display toggle                # rota el monitor con foco (horizontal <-> vertical)
+#                                        # y lo deja guardado en monitors.json
+#   qwerty-display auto                  # re-encadena los monitores activos, sin huecos
+#   qwerty-display save                  # vuelca el estado actual a monitors.json
+#   qwerty-display apply                 # aplica monitors.json al vuelo
+#   qwerty-display DP-3 transform 270    # cambio directo (persiste recién con save)
+#   qwerty-display DP-3 mode 1920x1080@60Hz
+#   qwerty-display DP-3 scale 1.25
+#   qwerty-display DP-3 position 1920 0
+#   qwerty-display DP-3 enable|disable
+#
+# PERSISTENCIA — ~/.config/qwertywm/monitors.json
+# Clave estable: "make model serial" si los tres existen; si no, el nombre del
+# output. Valor: {mode, position, transform, scale, enabled}.
+# Un monitor desconectado conserva su bloque.
+#
+# Dependencias: wlr-randr, python3, wmenu.
+
+import json
+import os
+import re
+import subprocess
+import sys
+
+CONFIG_DIR = os.path.expanduser("~/.config/qwertywm")
+CONF_PATH = os.path.join(CONFIG_DIR, "monitors.json")
+FONT = os.environ.get("QWERTY_DISPLAY_FONT",
+                      os.environ.get("SWAY_DISPLAY_FONT", "DejaVu Sans Mono 9"))
+
+MENU_STYLE = [
+    "-N", "#000000", "-n", "#ffffff",
+    "-M", "#000000", "-m", "#ffffff",
+    "-S", "#ffffff", "-s", "#000000",
+    "-i", "-f", FONT,
+]
+
+TRANSFORMS = ("normal", "90", "180", "270")
+ROTATED = ("90", "270", "flipped-90", "flipped-270")
+LABEL = {
+    "normal": "horizontal",
+    "90": "vertical 90",
+    "180": "invertido 180",
+    "270": "vertical 270",
+}
+SCALES = ("1", "1.25", "1.5", "1.75", "2")
+
+
+# ── helpers ──────────────────────────────────────────────────────────────────
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, **kw).stdout.strip()
+
+
+def wlr(*args):
+    try:
+        return subprocess.run(["wlr-randr", *args], capture_output=True, text=True)
+    except OSError as exc:
+        sys.exit("qwerty-display: no pude ejecutar wlr-randr (%s)" % exc)
+
+
+def read_json(cmd):
+    try:
+        data = json.loads(run(cmd))
+    except ValueError:
+        sys.exit("qwerty-display: no pude leer el estado de los monitores (¿wlr-randr funciona?)")
+    if not isinstance(data, list):
+        sys.exit("qwerty-display: respuesta inesperada de wlr-randr")
+    return [o for o in data if isinstance(o, dict) and o.get("name")]
+
+
+def all_outputs():
+    return read_json(["wlr-randr", "--json"])
+
+
+def active_outputs():
+    return [o for o in all_outputs() if o.get("enabled", True)]
+
+
+def normalize_transform(tf):
+    s = str(tf if tf is not None else "normal").strip()
+    if s in ("0", "normal", ""):
+        return "normal"
+    return s
+
+
+def mode_hz(mode):
+    try:
+        r = float(mode.get("refresh", 0) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    if r > 1000:  # por si alguna versión reporta mHz
+        r /= 1000.0
+    return r
+
+
+def fmt_hz(hz):
+    s = ("%.3f" % float(hz)).rstrip("0").rstrip(".")
+    return s or "0"
+
+
+def mode_str(mode):
+    return "%dx%d@%sHz" % (int(mode.get("width", 0)), int(mode.get("height", 0)),
+                           fmt_hz(mode_hz(mode)))
+
+
+def current_mode(out):
+    modes = out.get("modes") or []
+    for m in modes:
+        if isinstance(m, dict) and m.get("current"):
+            return m
+    for m in modes:
+        if isinstance(m, dict) and m.get("preferred"):
+            return m
+    return modes[0] if modes else None
+
+
+def pos_of(out):
+    p = out.get("position") or out.get("pos") or {}
+    if isinstance(p, (list, tuple)) and len(p) >= 2:
+        return {"x": int(p[0]), "y": int(p[1])}
+    return {"x": int(p.get("x", 0) or 0), "y": int(p.get("y", 0) or 0)}
+
+
+def effective_size(out):
+    """Tamaño lógico del output teniendo en cuenta rotación 90/270."""
+    m = current_mode(out)
+    if m:
+        w, h = int(m.get("width", 0)), int(m.get("height", 0))
+    else:
+        w, h = int(out.get("width", 0) or 0), int(out.get("height", 0) or 0)
+    if normalize_transform(out.get("transform")) in ROTATED:
+        w, h = h, w
+    return w, h
+
+
+def effective_width(out):
+    return effective_size(out)[0]
+
+
+def stable_key(out):
+    """make model serial si existe; si no, el nombre del output."""
+    parts = [str(out.get("make") or "").strip(),
+             str(out.get("model") or "").strip(),
+             str(out.get("serial") or "").strip()]
+    if all(parts):
+        return " ".join(parts)
+    return out["name"]
+
+
+def by_key(outs):
+    return {stable_key(o): o for o in outs}
+
+
+def resolve(key, outs):
+    match = by_key(outs).get(key)
+    if match:
+        return match
+    for out in outs:
+        if out["name"] == key:
+            return out
+    return None
+
+
+def fmt_scale(value):
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if f == int(f):
+        return str(int(f))
+    return ("%.4f" % f).rstrip("0").rstrip(".")
+
+
+def live_state(out):
+    """Estado actual del output, en el formato de monitors.json."""
+    p = pos_of(out)
+    state = {
+        "position": "%d %d" % (p["x"], p["y"]),
+        "transform": normalize_transform(out.get("transform")),
+        "scale": fmt_scale(out.get("scale", 1)),
+        "enabled": bool(out.get("enabled", True)),
+    }
+    m = current_mode(out)
+    state["mode"] = mode_str(m) if m else ""
+    return state
+
+
+def describe(out):
+    m = current_mode(out)
+    mode = mode_str(m) if m else "?"
+    p = pos_of(out)
+    tag = "" if out.get("enabled", True) else "  APAGADO"
+    return "%-10s %-16s %-15s %-9s x%-5s pos %d,%d%s" % (
+        out["name"], (out.get("model") or "?")[:16], mode,
+        normalize_transform(out.get("transform")), fmt_scale(out.get("scale", 1)),
+        p["x"], p["y"], tag,
+    )
+
+
+def focused_output(outs):
+    try:
+        proc = subprocess.run(
+            ["qwertywmctl", "get", "state"],
+            capture_output=True, text=True, timeout=2,
+        )
+        if proc.returncode == 0:
+            data = json.loads(proc.stdout)
+            name = data.get("focused_output") if isinstance(data, dict) else None
+            if name and any(o["name"] == name for o in outs):
+                return name
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    enabled = [o for o in outs if o.get("enabled", True)]
+    if enabled:
+        return enabled[0]["name"]
+    return outs[0]["name"] if outs else None
+
+
+def find(name):
+    for out in all_outputs():
+        if out["name"] == name:
+            return out
+    return None
+
+
+# ── persistencia ─────────────────────────────────────────────────────────────
+
+def read_conf():
+    try:
+        with open(CONF_PATH, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (FileNotFoundError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write_conf(blocks):
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    tmp = CONF_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(blocks, indent=2, ensure_ascii=False) + "\n")
+    os.replace(tmp, CONF_PATH)
+
+
+def persist(out):
+    """Guarda el estado de un solo monitor sin tocar el resto."""
+    blocks = read_conf()
+    key = stable_key(out)
+    existing = blocks.get(key)
+    if not isinstance(existing, dict):
+        existing = {}
+    existing.update(live_state(out))
+    blocks[key] = existing
+    write_conf(blocks)
+
+
+def save_layout():
+    blocks = read_conf()
+    for out in all_outputs():
+        key = stable_key(out)
+        existing = blocks.get(key)
+        if not isinstance(existing, dict):
+            existing = {}
+        existing.update(live_state(out))
+        blocks[key] = existing
+    write_conf(blocks)
+    return blocks
+
+
+def parse_mode_value(value):
+    raw = str(value).strip()
+    if "@" in raw:
+        base, hzpart = raw.split("@", 1)
+        hz = hzpart.strip()
+        if hz.lower().endswith("hz"):
+            hz = hz[:-2]
+        return base.strip(), hz.strip()
+    return raw, None
+
+
+def apply_conf(blocks):
+    outs = all_outputs()
+    for key, cfg in blocks.items():
+        if not isinstance(cfg, dict):
+            continue
+        out = resolve(key, outs)
+        if not out:
+            continue
+        name = out["name"]
+        enabled = cfg.get("enabled", True)
+        if isinstance(enabled, str):
+            enabled = enabled.strip().lower() in ("1", "true", "yes", "on")
+        if not enabled:
+            apply_enabled(name, False)
+            continue
+        apply_enabled(name, True)
+        if cfg.get("transform"):
+            apply_transform(name, normalize_transform(cfg["transform"]))
+        if cfg.get("mode"):
+            apply_mode(name, cfg["mode"])
+        if cfg.get("scale") is not None:
+            apply_scale(name, cfg["scale"])
+        if cfg.get("position"):
+            pos = parse_position(cfg["position"])
+            if pos:
+                apply_position(name, "%d %d" % pos)
+
+
+# ── cambios en vivo ──────────────────────────────────────────────────────────
+
+def apply_transform(name, tf):
+    res = wlr("--output", name, "--transform", str(tf))
+    return res.returncode == 0
+
+
+def apply_mode(name, mode):
+    base, hz = parse_mode_value(mode)
+    if hz:
+        res = wlr("--output", name, "--mode", "%s@%sHz" % (base, hz))
+        if res.returncode == 0:
+            return True
+        res = wlr("--output", name, "--mode", base)
+        return res.returncode == 0
+    res = wlr("--output", name, "--mode", base)
+    return res.returncode == 0
+
+
+def apply_scale(name, scale):
+    res = wlr("--output", name, "--scale", str(scale))
+    return res.returncode == 0
+
+
+def parse_position(value):
+    text = str(value).strip().replace(",", " ")
+    parts = text.split()
+    if len(parts) < 2:
+        return None
+    try:
+        return int(float(parts[0])), int(float(parts[1]))
+    except ValueError:
+        return None
+
+
+def apply_position(name, value):
+    pos = parse_position(value)
+    if not pos:
+        return False
+    res = wlr("--output", name, "--pos", "%d,%d" % pos)
+    return res.returncode == 0
+
+
+def apply_enabled(name, enabled):
+    res = wlr("--output", name, "--on" if enabled else "--off")
+    return res.returncode == 0
+
+
+def relayout():
+    """Encadena los outputs activos de izquierda a derecha, sin huecos."""
+    outs = active_outputs()
+    x = 0
+    for out in sorted(outs, key=lambda o: (pos_of(o)["x"], o["name"])):
+        p = pos_of(out)
+        if p["x"] != x or p["y"] != 0:
+            apply_position(out["name"], "%d 0" % x)
+        x += effective_width(out)
+
+
+def set_value(name, key, value):
+    if key == "transform":
+        apply_transform(name, value)
+    elif key == "mode":
+        apply_mode(name, value)
+    elif key == "scale":
+        apply_scale(name, value)
+    elif key == "position":
+        apply_position(name, value)
+    if key in ("transform", "mode", "scale"):
+        relayout()
+
+
+def pick(prompt, entries):
+    """entries: lista de (texto, valor). Devuelve el valor elegido o None."""
+    listing = "\n".join(text for text, _ in entries) + "\n"
+    sel = run(["wmenu", *MENU_STYLE, "-l", str(min(len(entries), 15)), "-p", prompt],
+              input=listing).strip()
+    for text, value in entries:
+        if text.strip() == sel:
+            return value
+    return None
+
+
+# ── menú ─────────────────────────────────────────────────────────────────────
+
+def menu_modes(out):
+    cur = live_state(out).get("mode")
+    entries = []
+    seen = set()
+    modes = [m for m in (out.get("modes") or [])
+             if isinstance(m, dict) and int(m.get("width", 0)) >= 1024
+             and mode_hz(m) > 0]
+    modes.sort(key=lambda m: (int(m.get("width", 0)), int(m.get("height", 0)),
+                              mode_hz(m)), reverse=True)
+    for m in modes:
+        mode = mode_str(m)
+        if mode in seen:
+            continue
+        seen.add(mode)
+        entries.append(("%s %-24s" % ("*" if mode == cur else " ", mode), mode))
+    if not entries:
+        return
+    chosen = pick("modo: ", entries)
+    if chosen:
+        set_value(out["name"], "mode", chosen)
+
+
+def menu_output(out):
+    name = out["name"]
+    while True:
+        out = find(name)
+        if not out:
+            return
+        p = pos_of(out)
+        state = live_state(out)
+        entries = [
+            ("Orientación:  %s" % LABEL.get(state["transform"], state["transform"]), "transform"),
+            ("Resolución:   %s" % (state.get("mode") or "-"), "mode"),
+            ("Escala:       x%s" % state["scale"], "scale"),
+            ("Posición:     %s" % state["position"], "position"),
+        ]
+        if state["enabled"]:
+            entries.append(("Apagar monitor", "disable"))
+        else:
+            entries.append(("Encender monitor", "enable"))
+        entries.append(("Volver", None))
+
+        what = pick("%s: " % name, entries)
+        if what is None:
+            return
+
+        if what == "transform":
+            cur = state["transform"]
+            chosen = pick("orientación: ",
+                          [("%s %-20s" % ("*" if tf == cur else " ", LABEL[tf]), tf)
+                           for tf in TRANSFORMS])
+            if chosen:
+                set_value(name, "transform", chosen)
+
+        elif what == "mode":
+            menu_modes(out)
+
+        elif what == "scale":
+            cur_s = state["scale"]
+            try:
+                cur_f = float(cur_s)
+            except ValueError:
+                cur_f = -1.0
+            def is_cur(s):
+                try:
+                    return float(s) == cur_f
+                except ValueError:
+                    return False
+            chosen = pick("escala: ",
+                          [("%s x%-6s" % ("*" if is_cur(s) else " ", s), s) for s in SCALES])
+            if chosen:
+                set_value(name, "scale", chosen)
+
+        elif what == "position":
+            everything = all_outputs()
+            others = [o for o in everything if o["name"] != name and o.get("enabled", True)]
+            if not others:
+                others = [o for o in everything if o["name"] != name]
+            if not others:
+                continue
+            other = pick("relativo a: ", [(o["name"], o["name"]) for o in others])
+            if not other:
+                continue
+            ref = next((o for o in everything if o["name"] == other), None)
+            if not ref:
+                continue
+            side = pick("posición de %s: " % name, [
+                ("A la derecha de %s" % other, "right"),
+                ("A la izquierda de %s" % other, "left"),
+                ("Arriba de %s" % other, "above"),
+                ("Abajo de %s" % other, "below"),
+            ])
+            if not side:
+                continue
+            ref_p = pos_of(ref)
+            ref_w, ref_h = effective_size(ref)
+            own_w, own_h = effective_size(out)
+            if side == "right":
+                pos = (ref_p["x"] + ref_w, ref_p["y"])
+            elif side == "left":
+                pos = (ref_p["x"] - own_w, ref_p["y"])
+            elif side == "above":
+                pos = (ref_p["x"], ref_p["y"] - own_h)
+            elif side == "below":
+                pos = (ref_p["x"], ref_p["y"] + ref_h)
+            else:
+                continue
+            set_value(name, "position", "%d %d" % pos)
+
+        elif what == "disable":
+            if pick("apagar %s: " % name, [("Sí, apagar", "y"), ("Volver", "n")]) == "y":
+                apply_enabled(name, False)
+                return
+
+        elif what == "enable":
+            if pick("encender %s: " % name, [("Sí, encender", "y"), ("Volver", "n")]) == "y":
+                apply_enabled(name, True)
+                relayout()
+
+
+def menu():
+    while True:
+        outs = all_outputs()
+        if not outs:
+            sys.exit("qwerty-display: no hay monitores detectados")
+        entries = [(describe(o), o["name"]) for o in outs]
+        entries.append(("Re-encadenar monitores (sin huecos)", "__relayout__"))
+        entries.append(("Guardar en monitors.json y salir", "__save__"))
+        entries.append(("Salir sin guardar", "__quit__"))
+
+        chosen = pick("monitor: ", entries)
+        if chosen is None or chosen == "__quit__":
+            return
+        if chosen == "__save__":
+            save_layout()
+            return
+        if chosen == "__relayout__":
+            relayout()
+            continue
+        out = find(chosen)
+        if out:
+            menu_output(out)
+
+
+# ── CLI ──────────────────────────────────────────────────────────────────────
+
+def main(argv):
+    if not argv:
+        return menu()
+
+    cmd = argv[0]
+
+    if cmd == "list":
+        for out in all_outputs():
+            print(describe(out))
+        return
+
+    if cmd == "save":
+        save_layout()
+        print("guardado en %s" % CONF_PATH)
+        return
+
+    if cmd == "apply":
+        apply_conf(read_conf())
+        print("aplicado %s" % CONF_PATH)
+        return
+
+    if cmd == "auto":
+        relayout()
+        return
+
+    if cmd == "toggle":
+        outs = active_outputs()
+        if not outs:
+            sys.exit("qwerty-display: no hay monitores activos")
+        name = focused_output(all_outputs())
+        out = find(name)
+        if not out:
+            sys.exit("qwerty-display: no encuentro el monitor con foco")
+        cur = normalize_transform(out.get("transform"))
+        tf = "normal"
+        if cur == "normal":
+            saved = read_conf().get(stable_key(out), {})
+            saved_tf = saved.get("transform") if isinstance(saved, dict) else None
+            tf = saved_tf if saved_tf in ("90", "270") else "270"
+        set_value(name, "transform", tf)
+        persist(find(name) or out)
+        print("%s: %s (guardado)" % (name, LABEL.get(tf, tf)))
+        return
+
+    names = [o["name"] for o in all_outputs()]
+    if len(argv) >= 2 and cmd in names:
+        name, key = cmd, argv[1]
+        if key in ("enable", "disable"):
+            apply_enabled(name, key == "enable")
+            if key == "enable":
+                relayout()
+            return
+        if key not in ("transform", "mode", "scale", "position"):
+            sys.exit("qwerty-display: clave inválida '%s'" % key)
+        if len(argv) < 3:
+            sys.exit("qwerty-display: falta el valor para '%s'" % key)
+        if key == "transform":
+            value = argv[2]
+            if value not in TRANSFORMS:
+                sys.exit("qwerty-display: transform inválido (normal|90|180|270)")
+        elif key == "position":
+            value = " ".join(argv[2:])
+            if not parse_position(value):
+                sys.exit("qwerty-display: posición inválida (usar X Y o X,Y)")
+        else:
+            value = " ".join(argv[2:])
+        set_value(name, key, value)
+        print("%s %s = %s" % (name, key, value))
+        return
+
+    sys.exit("qwerty-display: argumentos inválidos (ver --help en el comentario del script)")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
