@@ -68,16 +68,61 @@ type Window struct {
 	pendingFloatCenter bool
 }
 
-// Workspace is an ordered stack of windows plus its layout configuration.
-// Index 0 of Windows is the first main window ("the master").
+// Workspace holds a workspace's tiling tree, its floating windows, focus
+// state and layout configuration.
 type Workspace struct {
-	Name    string
-	Windows []WindowID
-	// Focus is the index into Windows of the focused window, or -1 if the
-	// workspace is empty.
-	Focus  int
-	Layout LayoutName
-	Params LayoutParams
+	Name string
+	// Root is the root of the tiling tree, or nil if no windows are tiled.
+	Root *Node
+	// Floating holds floating windows in z-order, bottom to top.
+	Floating []WindowID
+	// Focus is the focused window (tiled or floating), or 0 if empty.
+	Focus WindowID
+	// FocusHistory is the MRU list of previously focused windows; the last
+	// entry is the most recently focused.
+	FocusHistory []WindowID
+	// FocusContainer is the focused container node ID, or 0 for window
+	// focus mode. When non-zero, Focus is a leaf descendant of it.
+	FocusContainer NodeID
+	Layout         LayoutName
+	Params         LayoutParams
+}
+
+// TiledLeaves returns the tiled window IDs in tree pre-order.
+func (ws *Workspace) TiledLeaves() []WindowID {
+	if ws == nil {
+		return nil
+	}
+	return leaves(ws.Root)
+}
+
+// AllWindows returns tiled leaves in pre-order followed by floating windows
+// in z-order.
+func (ws *Workspace) AllWindows() []WindowID {
+	if ws == nil {
+		return nil
+	}
+	tiled := ws.TiledLeaves()
+	out := make([]WindowID, 0, len(tiled)+len(ws.Floating))
+	out = append(out, tiled...)
+	out = append(out, ws.Floating...)
+	return out
+}
+
+// WindowCount returns the number of windows in the workspace.
+func (ws *Workspace) WindowCount() int {
+	if ws == nil {
+		return 0
+	}
+	return len(ws.TiledLeaves()) + len(ws.Floating)
+}
+
+// FocusedIndex returns the index of Focus in AllWindows, or -1.
+func (ws *Workspace) FocusedIndex() int {
+	if ws == nil || ws.Focus == 0 {
+		return -1
+	}
+	return indexOf(ws.AllWindows(), ws.Focus)
 }
 
 // Output is a logical output (monitor).
@@ -203,6 +248,9 @@ type Model struct {
 	// given device and property the last matching entry wins.
 	InputSettings []InputSetting
 
+	// nextNodeID is the monotonic allocator for tiling tree node IDs.
+	nextNodeID NodeID
+
 	// op is the interactive pointer move/resize in progress, or nil.
 	op *pointerOp
 
@@ -275,8 +323,7 @@ func (m *Model) ensureWorkspace(name string) *Workspace {
 	}
 	ws := &Workspace{
 		Name:   name,
-		Focus:  -1,
-		Layout: LayoutTile,
+		Layout: DefaultLayout,
 		Params: m.DefaultParams,
 	}
 	m.Workspaces[name] = ws
@@ -341,36 +388,260 @@ func (m *Model) nextHiddenWorkspace(output OutputID) string {
 	}
 }
 
-// removeFromWorkspace removes a window from its workspace's stack, fixing up
-// the focus index.
-func (m *Model) removeFromWorkspace(w *Window) {
-	ws, ok := m.Workspaces[w.Workspace]
-	if !ok {
-		return
-	}
-	idx := -1
-	for i, id := range ws.Windows {
-		if id == w.ID {
-			idx = i
-			break
+// newNodeID allocates the next monotonic tiling tree node ID.
+func (m *Model) newNodeID() NodeID {
+	m.nextNodeID++
+	return m.nextNodeID
+}
+
+func removeWindowID(ids []WindowID, id WindowID) []WindowID {
+	out := ids[:0]
+	for _, x := range ids {
+		if x != id {
+			out = append(out, x)
 		}
 	}
-	if idx < 0 {
+	return out
+}
+
+// setFocus makes id the focused window of ws and clears container focus.
+// The previously focused window is pushed onto FocusHistory. Returns true
+// if focus or container-focus state changed.
+func (m *Model) setFocus(ws *Workspace, id WindowID) bool {
+	if ws == nil {
+		return false
+	}
+	if id == 0 {
+		changed := ws.Focus != 0 || ws.FocusContainer != 0
+		ws.Focus = 0
+		ws.FocusContainer = 0
+		if changed {
+			m.markChanged()
+		}
+		return changed
+	}
+	changed := false
+	if ws.Focus != id {
+		if ws.Focus != 0 {
+			ws.FocusHistory = removeWindowID(ws.FocusHistory, ws.Focus)
+			ws.FocusHistory = append(ws.FocusHistory, ws.Focus)
+		}
+		ws.Focus = id
+		changed = true
+	}
+	if ws.FocusContainer != 0 {
+		ws.FocusContainer = 0
+		changed = true
+	}
+	ws.FocusHistory = removeWindowID(ws.FocusHistory, id)
+	if len(ws.FocusHistory) > 32 {
+		ws.FocusHistory = append([]WindowID(nil), ws.FocusHistory[len(ws.FocusHistory)-32:]...)
+	}
+	if changed {
+		m.markChanged()
+	}
+	return changed
+}
+
+// pruneFocusHistory drops dead windows, windows on other workspaces,
+// duplicates and the current focus from ws.FocusHistory.
+func (m *Model) pruneFocusHistory(ws *Workspace) {
+	if ws == nil || len(ws.FocusHistory) == 0 {
 		return
 	}
-	ws.Windows = append(ws.Windows[:idx], ws.Windows[idx+1:]...)
-	switch {
-	case len(ws.Windows) == 0:
-		ws.Focus = -1
-	case ws.Focus > idx:
-		ws.Focus--
-	case ws.Focus == idx:
-		// Focus the window that took the removed window's place, or the
-		// new last window if we removed the last one.
-		if ws.Focus >= len(ws.Windows) {
-			ws.Focus = len(ws.Windows) - 1
+	seen := make(map[WindowID]bool, len(ws.FocusHistory))
+	out := make([]WindowID, 0, len(ws.FocusHistory))
+	for _, id := range ws.FocusHistory {
+		w, ok := m.Windows[id]
+		if !ok || w.Workspace != ws.Name || id == ws.Focus || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	if len(out) > 32 {
+		out = out[len(out)-32:]
+	}
+	ws.FocusHistory = out
+}
+
+// validateFocusContainer clears FocusContainer when it no longer points at
+// a container containing the focused tiled window.
+func (m *Model) validateFocusContainer(ws *Workspace) bool {
+	if ws == nil || ws.FocusContainer == 0 {
+		return false
+	}
+	node, _ := findNodeByID(ws.Root, ws.FocusContainer)
+	valid := node != nil && node.Window == 0
+	if valid {
+		leaf, ancestors := findLeaf(ws.Root, ws.Focus)
+		if leaf == nil {
+			valid = false
+		} else {
+			found := false
+			for _, a := range ancestors {
+				if a == node {
+					found = true
+					break
+				}
+			}
+			valid = found
 		}
 	}
+	if valid {
+		return false
+	}
+	ws.FocusContainer = 0
+	m.markChanged()
+	return true
+}
+
+// insertionTarget picks the node next to which a newly inserted leaf is
+// placed: the focused container, the focused tiled leaf, the most recently
+// focused live tiled leaf, or the first leaf in pre-order.
+func (m *Model) insertionTarget(ws *Workspace) *Node {
+	if ws == nil || ws.Root == nil {
+		return nil
+	}
+	if ws.FocusContainer != 0 {
+		if n, _ := findNodeByID(ws.Root, ws.FocusContainer); n != nil && n.Window == 0 {
+			return n
+		}
+	}
+	if ws.Focus != 0 {
+		if leaf, _ := findLeaf(ws.Root, ws.Focus); leaf != nil {
+			return leaf
+		}
+		for i := len(ws.FocusHistory) - 1; i >= 0; i-- {
+			if leaf, _ := findLeaf(ws.Root, ws.FocusHistory[i]); leaf != nil {
+				return leaf
+			}
+		}
+	}
+	if l := leaves(ws.Root); len(l) > 0 {
+		if leaf, _ := findLeaf(ws.Root, l[0]); leaf != nil {
+			return leaf
+		}
+	}
+	return nil
+}
+
+// effectiveAxis determines the split axis for inserting a new window next
+// to target.
+func (m *Model) effectiveAxis(ws *Workspace, target *Node) SplitAxis {
+	if target != nil {
+		switch target.PendingAxis {
+		case AxisHorizontal, AxisVertical:
+			return target.PendingAxis
+		}
+	}
+	if ws != nil && isSplitLayout(ws.Layout) {
+		if parent := parentOf(ws.Root, target); parent != nil {
+			switch parent.Axis {
+			case AxisHorizontal, AxisVertical:
+				return parent.Axis
+			}
+		}
+	}
+	if ws != nil {
+		return axisForLayout(ws.Layout)
+	}
+	return AxisHorizontal
+}
+
+// insertWindowLeaf inserts a new leaf for window id into ws's tiling tree
+// following the insertion semantics of sway/i3.
+func (m *Model) insertWindowLeaf(ws *Workspace, id WindowID) {
+	if ws == nil {
+		return
+	}
+	if ws.Root == nil {
+		ws.Root = newLeaf(m.newNodeID(), id)
+		return
+	}
+	target := m.insertionTarget(ws)
+	if target == nil {
+		ws.Root = newLeaf(m.newNodeID(), id)
+		return
+	}
+	axis := m.effectiveAxis(ws, target)
+	newNode := newLeaf(m.newNodeID(), id)
+	if newRoot, ok := insertSibling(ws.Root, target, newNode, axis, m.newNodeID); ok {
+		ws.Root = newRoot
+	}
+}
+
+// removeWindowFromTree removes a tiled window's leaf from its workspace
+// tree, collapsing/normalizing as needed.
+func (m *Model) removeWindowFromTree(ws *Workspace, id WindowID) bool {
+	if ws == nil || ws.Root == nil {
+		return false
+	}
+	newRoot, removed := removeLeaf(ws.Root, id)
+	if removed {
+		ws.Root = newRoot
+	}
+	return removed
+}
+
+// pickFocus chooses the next focus candidate in ws after id is removed,
+// optionally preferring a live dialog parent.
+func (m *Model) pickFocus(ws *Workspace, id WindowID, preferParent WindowID) WindowID {
+	if ws == nil {
+		return 0
+	}
+	inWs := func(wid WindowID) bool {
+		if wid == 0 || wid == id {
+			return false
+		}
+		w, ok := m.Windows[wid]
+		if !ok || w.Workspace != ws.Name {
+			return false
+		}
+		leaf, _ := findLeaf(ws.Root, wid)
+		return leaf != nil || indexOf(ws.Floating, wid) >= 0
+	}
+	if preferParent != 0 && inWs(preferParent) {
+		return preferParent
+	}
+	for i := len(ws.FocusHistory) - 1; i >= 0; i-- {
+		if inWs(ws.FocusHistory[i]) {
+			return ws.FocusHistory[i]
+		}
+	}
+	if l := leaves(ws.Root); len(l) > 0 {
+		return l[0]
+	}
+	if len(ws.Floating) > 0 {
+		return ws.Floating[0]
+	}
+	return 0
+}
+
+// resetFocusAfterRemoval updates ws focus and history after id has been
+// removed from the workspace's tree/floating lists.
+func (m *Model) resetFocusAfterRemoval(ws *Workspace, id WindowID, preferParent WindowID, wasFocused bool) {
+	if ws == nil {
+		return
+	}
+	ws.FocusHistory = removeWindowID(ws.FocusHistory, id)
+	if ws.WindowCount() == 0 {
+		ws.Focus = 0
+		ws.FocusContainer = 0
+		ws.FocusHistory = nil
+		return
+	}
+	if wasFocused || ws.Focus == id || ws.Focus == 0 {
+		next := m.pickFocus(ws, id, preferParent)
+		ws.Focus = 0
+		ws.FocusContainer = 0
+		if next != 0 {
+			m.setFocus(ws, next)
+		}
+		return
+	}
+	m.pruneFocusHistory(ws)
+	m.validateFocusContainer(ws)
 }
 
 // ---------------------------------------------------------------------------
@@ -503,13 +774,8 @@ func (m *Model) OutputRemoved(id OutputID) {
 // Window events
 // ---------------------------------------------------------------------------
 
-// WindowAdded records a new window. It is inserted at the focused position
-// of the focused output's workspace and receives focus (xmonad's insertUp):
-// the new window takes the focused window's slot and the previously focused
-// window slides one position later. Closing the new window therefore
-// returns both focus and position to the window the user was on, and a
-// window opened while the main slot is focused becomes the new main.
-// `zoom` promotes a window to main; `swap` reorders.
+// WindowAdded records a new window. It is inserted into the focused
+// workspace's tiling tree next to the focused node and receives focus.
 func (m *Model) WindowAdded(id WindowID) {
 	if _, exists := m.Windows[id]; exists {
 		return
@@ -520,16 +786,8 @@ func (m *Model) WindowAdded(id WindowID) {
 	wsName := m.currentWorkspaceName()
 	ws := m.ensureWorkspace(wsName)
 	w.Workspace = wsName
-	if ws.Focus >= 0 && ws.Focus < len(ws.Windows) {
-		i := ws.Focus
-		ws.Windows = append(ws.Windows, 0)
-		copy(ws.Windows[i+1:], ws.Windows[i:])
-		ws.Windows[i] = id
-		ws.Focus = i
-	} else {
-		ws.Windows = append(ws.Windows, id)
-		ws.Focus = len(ws.Windows) - 1
-	}
+	m.insertWindowLeaf(ws, id)
+	m.setFocus(ws, id)
 	m.markChanged()
 }
 
@@ -555,13 +813,15 @@ func (m *Model) WindowClosed(id WindowID) {
 	if !ok {
 		return
 	}
-	// Note whether the closing window held its workspace's focus before
-	// the stack is modified.
-	wasFocused := false
-	if ws, ok := m.Workspaces[w.Workspace]; ok && ws.Focus >= 0 && ws.Focus < len(ws.Windows) {
-		wasFocused = ws.Windows[ws.Focus] == id
+	ws := m.Workspaces[w.Workspace]
+	wasFocused := ws != nil && ws.Focus == id
+	if ws != nil {
+		if w.Floating {
+			ws.Floating = removeWindowID(ws.Floating, id)
+		} else {
+			m.removeWindowFromTree(ws, id)
+		}
 	}
-	m.removeFromWorkspace(w)
 	delete(m.Windows, id)
 	// Clear dangling parent references.
 	for _, other := range m.Windows {
@@ -569,17 +829,8 @@ func (m *Model) WindowClosed(id WindowID) {
 			other.Parent = 0
 		}
 	}
-	// A focused dialog closing returns focus to its parent (the window the
-	// user was working in) rather than to whichever window happens to
-	// occupy the vacated stack index.
-	if wasFocused && w.Parent != 0 {
-		if parent, ok := m.Windows[w.Parent]; ok && parent.Workspace == w.Workspace {
-			if ws, ok := m.Workspaces[w.Workspace]; ok {
-				if i := indexOf(ws.Windows, parent.ID); i >= 0 {
-					ws.Focus = i
-				}
-			}
-		}
+	if ws != nil {
+		m.resetFocusAfterRemoval(ws, id, w.Parent, wasFocused)
 	}
 	m.markChanged()
 }
@@ -674,27 +925,82 @@ func (m *Model) outputAreaForWorkspace(name string) Rect {
 	return Rect{W: 1920, H: 1080}
 }
 
-// setFloating changes a window's floating state, picking an initial float
-// rectangle when a window starts floating.
-func (m *Model) setFloating(w *Window, floating bool) {
-	if w.Floating == floating {
+// initFloatRect gives a floating window an initial FloatRect when it has
+// none: centered using its actual dimensions if known, otherwise half the
+// usable area with deferred centering.
+func (m *Model) initFloatRect(w *Window) {
+	if w == nil || !w.FloatRect.Empty() {
 		return
 	}
-	w.Floating = floating
-	if floating && w.FloatRect.Empty() {
-		area := m.outputAreaForWorkspace(w.Workspace)
-		if out := m.workspaceVisibleOn(w.Workspace); out != 0 && out != m.FocusedOutput {
-			if fo, ok := m.Outputs[m.FocusedOutput]; ok {
-				area = fo.Usable()
-			}
-		}
-		if w.ActualW > 0 && w.ActualH > 0 {
-			w.FloatRect = area.CenterIn(w.ActualW, w.ActualH)
-		} else {
-			w.FloatRect = area.CenterIn(area.W/2, area.H/2)
-			w.pendingFloatCenter = true
+	area := m.outputAreaForWorkspace(w.Workspace)
+	if out := m.workspaceVisibleOn(w.Workspace); out != 0 && out != m.FocusedOutput {
+		if fo, ok := m.Outputs[m.FocusedOutput]; ok {
+			area = fo.Usable()
 		}
 	}
+	if w.ActualW > 0 && w.ActualH > 0 {
+		w.FloatRect = area.CenterIn(w.ActualW, w.ActualH)
+	} else {
+		w.FloatRect = area.CenterIn(area.W/2, area.H/2)
+		w.pendingFloatCenter = true
+	}
+}
+
+// setFloating changes a window's floating state. Floating removes the leaf
+// from the tiling tree (collapsing splits) and appends the window to the
+// workspace's floating list; unfloating removes it from the floating list
+// and reinserts it into the tree.
+func (m *Model) setFloating(w *Window, floating bool) {
+	if w == nil {
+		return
+	}
+	ws := m.Workspaces[w.Workspace]
+	if floating {
+		if w.Floating {
+			return
+		}
+		if ws != nil {
+			m.removeWindowFromTree(ws, w.ID)
+			if indexOf(ws.Floating, w.ID) < 0 {
+				ws.Floating = append(ws.Floating, w.ID)
+			}
+		}
+		w.Floating = true
+		m.initFloatRect(w)
+		if ws != nil {
+			m.validateFocusContainer(ws)
+		}
+		m.markChanged()
+		return
+	}
+	// floating -> tiled
+	if !w.Floating {
+		// Defensive: a non-floating window must be a leaf of its workspace
+		// tree. Reinsert it if it somehow went missing (RuleNoFloat).
+		if ws != nil {
+			leaf, _ := findLeaf(ws.Root, w.ID)
+			if leaf == nil && indexOf(ws.Floating, w.ID) < 0 {
+				m.insertWindowLeaf(ws, w.ID)
+				m.pruneFocusHistory(ws)
+				m.markChanged()
+			}
+		}
+		return
+	}
+	if ws == nil {
+		w.Floating = false
+		m.markChanged()
+		return
+	}
+	ws.Floating = removeWindowID(ws.Floating, w.ID)
+	w.Floating = false
+	m.insertWindowLeaf(ws, w.ID)
+	if ws.Focus == 0 {
+		m.setFocus(ws, w.ID)
+	} else {
+		m.pruneFocusHistory(ws)
+	}
+	m.validateFocusContainer(ws)
 	m.markChanged()
 }
 
@@ -763,15 +1069,7 @@ func (m *Model) focusWindow(w *Window) {
 	if !ok {
 		return
 	}
-	for i, id := range ws.Windows {
-		if id == w.ID {
-			if ws.Focus != i {
-				ws.Focus = i
-				m.markChanged()
-			}
-			break
-		}
-	}
+	m.setFocus(ws, w.ID)
 	if out := m.workspaceVisibleOn(w.Workspace); out != 0 && out != m.FocusedOutput {
 		m.FocusedOutput = out
 		m.markChanged()
@@ -785,8 +1083,12 @@ func (m *Model) FocusedWindow() *Window {
 		return nil
 	}
 	ws, ok := m.Workspaces[out.Workspace]
-	if !ok || ws.Focus < 0 || ws.Focus >= len(ws.Windows) {
+	if !ok || ws.Focus == 0 {
 		return nil
 	}
-	return m.Windows[ws.Windows[ws.Focus]]
+	w, ok := m.Windows[ws.Focus]
+	if !ok || w.Workspace != ws.Name {
+		return nil
+	}
+	return w
 }

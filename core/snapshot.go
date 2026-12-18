@@ -63,13 +63,55 @@ type RectSnapshot struct {
 }
 
 type WorkspaceSnapshot struct {
-	Name    string       `json:"name"`
-	Output  string       `json:"output,omitempty"`
-	Visible bool         `json:"visible"`
-	Layout  LayoutName   `json:"layout"`
-	Params  LayoutParams `json:"params"`
-	Windows []WindowID   `json:"windows"`
-	Focus   int          `json:"focus"`
+	Name             string        `json:"name"`
+	Output           string        `json:"output,omitempty"`
+	Visible          bool          `json:"visible"`
+	Layout           LayoutName    `json:"layout"`
+	Params           LayoutParams  `json:"params"`
+	Windows          []WindowID    `json:"windows"`
+	Focus            int           `json:"focus"`
+	FocusedWindow    WindowID      `json:"focused_window,omitempty"`
+	FocusMode        string        `json:"focus_mode,omitempty"`
+	FocusedContainer NodeID        `json:"focused_container,omitempty"`
+	Floating         []WindowID    `json:"floating,omitempty"`
+	Tree             *NodeSnapshot `json:"tree,omitempty"`
+}
+
+// NodeSnapshot is the JSON form of a tiling tree node.
+type NodeSnapshot struct {
+	ID           NodeID         `json:"id"`
+	Window       WindowID       `json:"window,omitempty"`
+	Axis         string         `json:"axis,omitempty"` // "h" | "v"
+	Weight       float64        `json:"weight,omitempty"`
+	PendingSplit string         `json:"pending_split,omitempty"`
+	Children     []NodeSnapshot `json:"children,omitempty"`
+}
+
+func snapshotNode(n *Node, weight float64) NodeSnapshot {
+	ns := NodeSnapshot{ID: n.ID, Weight: weight}
+	switch n.PendingAxis {
+	case AxisHorizontal:
+		ns.PendingSplit = "h"
+	case AxisVertical:
+		ns.PendingSplit = "v"
+	}
+	if n.Window != 0 {
+		ns.Window = n.Window
+		return ns
+	}
+	if n.Axis == AxisVertical {
+		ns.Axis = "v"
+	} else {
+		ns.Axis = "h"
+	}
+	for i, c := range n.Children {
+		var w float64
+		if i < len(n.Weights) {
+			w = n.Weights[i]
+		}
+		ns.Children = append(ns.Children, snapshotNode(c, w))
+	}
+	return ns
 }
 
 type WindowSnapshot struct {
@@ -82,6 +124,7 @@ type WindowSnapshot struct {
 	// Parent and the size hints are reported so "why did/didn't this
 	// window float by default" is answerable from get windows.
 	Parent    WindowID `json:"parent,omitempty"`
+	NodeID    NodeID   `json:"node_id,omitempty"`
 	MinWidth  int32    `json:"min_width,omitempty"`
 	MinHeight int32    `json:"min_height,omitempty"`
 	MaxWidth  int32    `json:"max_width,omitempty"`
@@ -144,12 +187,24 @@ func (m *Model) Snapshot() Snapshot {
 
 	for _, name := range m.sortedWorkspaceNames() {
 		ws := m.Workspaces[name]
+		focusMode := "window"
+		if ws.FocusContainer != 0 {
+			focusMode = "container"
+		}
 		wss := WorkspaceSnapshot{
-			Name:    name,
-			Layout:  ws.Layout,
-			Params:  ws.Params,
-			Windows: append([]WindowID(nil), ws.Windows...),
-			Focus:   ws.Focus,
+			Name:             name,
+			Layout:           ws.Layout,
+			Params:           ws.Params,
+			Windows:          ws.AllWindows(),
+			Focus:            ws.FocusedIndex(),
+			FocusedWindow:    ws.Focus,
+			FocusMode:        focusMode,
+			FocusedContainer: ws.FocusContainer,
+			Floating:         append([]WindowID(nil), ws.Floating...),
+		}
+		if ws.Root != nil {
+			t := snapshotNode(ws.Root, 0)
+			wss.Tree = &t
 		}
 		if outID := m.workspaceVisibleOn(name); outID != 0 {
 			wss.Output = m.Outputs[outID].Name
@@ -166,6 +221,14 @@ func (m *Model) Snapshot() Snapshot {
 	for _, id := range ids {
 		w := m.Windows[id]
 		p := arr.Placements[id]
+		var nodeID NodeID
+		if !w.Floating {
+			if ws, ok := m.Workspaces[w.Workspace]; ok {
+				if leaf, _ := findLeaf(ws.Root, id); leaf != nil {
+					nodeID = leaf.ID
+				}
+			}
+		}
 		s.Windows = append(s.Windows, WindowSnapshot{
 			ID:           id,
 			AppID:        w.AppID,
@@ -174,6 +237,7 @@ func (m *Model) Snapshot() Snapshot {
 			Floating:     w.Floating,
 			Fullscreen:   w.FullscreenOn != 0,
 			Parent:       w.Parent,
+			NodeID:       nodeID,
 			MinWidth:     w.MinW,
 			MinHeight:    w.MinH,
 			MaxWidth:     w.MaxW,

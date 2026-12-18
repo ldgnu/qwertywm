@@ -22,11 +22,25 @@ func (m *Model) floatFocused() *Window {
 	return w
 }
 
-// cmdMove implements: move left|right|up|down <px>
-// The focused window becomes floating and shifts in the given direction.
+// cmdMove implements:
+//
+//	move left|right|up|down            # sway-like: reorder/move in tree, or 20px floating
+//	move left|right|up|down <px>       # legacy: float the tiled window and shift it
 func cmdMove(m *Model, args []string) (string, error) {
+	const usage = "usage: move left|right|up|down [<px>]"
+	if len(args) == 1 {
+		switch args[0] {
+		case "left", "right", "up", "down":
+		default:
+			return "", cmdErrf(usage)
+		}
+		if ws := m.focusedWorkspace(); ws != nil {
+			m.moveDirectional(ws, args[0])
+		}
+		return "", nil
+	}
 	if len(args) != 2 {
-		return "", cmdErrf("usage: move left|right|up|down <px>")
+		return "", cmdErrf(usage)
 	}
 	dx, dy, err := direction(args[0], args[1])
 	if err != nil {
@@ -66,53 +80,6 @@ func cmdSnap(m *Model, args []string) (string, error) {
 	default:
 		return "", cmdErrf("usage: snap left|right|up|down")
 	}
-	m.markChanged()
-	return "", nil
-}
-
-// cmdResize implements: resize horizontal|vertical <±px>
-// The focused window becomes floating and grows or shrinks along the given
-// axis, keeping its center fixed and respecting the client's size hints.
-func cmdResize(m *Model, args []string) (string, error) {
-	if len(args) != 2 {
-		return "", cmdErrf("usage: resize horizontal|vertical <px>")
-	}
-	delta, err := strconv.ParseInt(args[1], 10, 32)
-	if err != nil {
-		return "", cmdErrf("invalid size delta %q", args[1])
-	}
-	w := m.floatFocused()
-	if w == nil {
-		return "", nil
-	}
-	r := w.FloatRect
-	switch args[0] {
-	case "horizontal":
-		minW := int32(minResizeW)
-		if w.MinW > 0 {
-			minW = w.MinW
-		}
-		newW := max32(r.W+int32(delta), minW)
-		if w.MaxW > 0 && newW > w.MaxW {
-			newW = w.MaxW
-		}
-		r.X -= (newW - r.W) / 2
-		r.W = newW
-	case "vertical":
-		minH := int32(minResizeH)
-		if w.MinH > 0 {
-			minH = w.MinH
-		}
-		newH := max32(r.H+int32(delta), minH)
-		if w.MaxH > 0 && newH > w.MaxH {
-			newH = w.MaxH
-		}
-		r.Y -= (newH - r.H) / 2
-		r.H = newH
-	default:
-		return "", cmdErrf("usage: resize horizontal|vertical <px>")
-	}
-	w.FloatRect = r
 	m.markChanged()
 	return "", nil
 }

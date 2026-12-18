@@ -51,15 +51,15 @@ var commands []command
 
 func init() {
 	commands = []command{
-		{"focus", "focus next|prev|main", "shift focus within the workspace", "windows", cmdFocus},
+		{"focus", "focus next|prev|main|left|right|up|down|parent|mode_toggle", "shift focus within the workspace or focus the parent container", "windows", cmdFocus},
 		{"swap", "swap next|prev|main", "swap the focused window within the stack", "windows", cmdSwap},
 		{"zoom", "zoom", "promote the focused window to main (or cycle if already main)", "windows", cmdZoom},
 		{"close", "close", "ask the focused window to close", "windows", cmdClose},
-		{"toggle-float", "toggle-float", "toggle floating for the focused window", "windows", cmdToggleFloat},
+		{"toggle-float", "toggle-float [<w>x<h>]", "toggle floating for the focused window (optional initial centered size)", "windows", cmdToggleFloat},
 		{"toggle-fullscreen", "toggle-fullscreen", "toggle fullscreen for the focused window", "windows", cmdToggleFullscreen},
-		{"move", "move left|right|up|down <px>", "move the focused window (floating it if tiled)", "windows", cmdMove},
+		{"move", "move left|right|up|down [<px>]", "move the focused window in the tiling tree or floating layer (1 arg moves in tree / 20px; legacy <px> floats and shifts)", "windows", cmdMove},
 		{"snap", "snap left|right|up|down", "snap the focused window to an output edge (floating it if tiled)", "windows", cmdSnap},
-		{"resize", "resize horizontal|vertical <px>", "grow or shrink the focused window (floating it if tiled)", "windows", cmdResize},
+		{"resize", "resize shrink|grow width|height <amount> [px|ppt] | resize left|right|up|down <amount> [px|ppt] | resize horizontal|vertical <±px>", "resize a split (or floating window) in px or percentage points; directional amounts expand toward that edge (negative shrinks); legacy horizontal|vertical <px> floats and resizes centered", "windows", cmdResize},
 
 		{"view", "view <workspace>|next|prev", "show a workspace on the focused output", "workspaces", cmdView},
 		{"pull", "pull <workspace>", "bring a workspace here, swapping if visible elsewhere", "workspaces", cmdPull},
@@ -69,8 +69,11 @@ func init() {
 		{"focus-output", "focus-output next|prev|left|right|up|down|<name>", "focus another output", "outputs", cmdFocusOutput},
 		{"send-to-output", "send-to-output next|prev|left|right|up|down|<name>", "move the focused window to another output", "outputs", cmdSendToOutput},
 
-		{"set-layout", "set-layout tile|monocle", "set the focused workspace's layout", "layout", cmdSetLayout},
-		{"cycle-layout", "cycle-layout <l>[,<l>...]", "cycle through layouts (monocle|left|right|top|bottom)", "layout", cmdCycleLayout},
+		{"layout", "layout splith|splitv|stacking|tabbed|monocle|tile | layout toggle split | layout toggle <layout> <layout>...", "set the workspace/container layout or toggle between layouts", "layout", cmdLayout},
+		{"split", "split h|v|horizontal|vertical|splith|splitv", "set the next split orientation for the focused node", "layout", cmdSplit},
+		{"toggle-split", "toggle-split", "toggle the split axis of the focused container (or workspace layout)", "layout", cmdToggleSplit},
+		{"set-layout", "set-layout <layout>", "alias of layout <layout>", "layout", cmdSetLayout},
+		{"cycle-layout", "cycle-layout <l>[,<l>...]", "cycle through layouts (splith|splitv|stacking|tabbed|monocle|tile|left|right|top|bottom)", "layout", cmdCycleLayout},
 
 		{"set", "set <option> <value...>", "set a layout, appearance, or behavior option (run \"set\" alone to list them)", "settings", cmdSet},
 
@@ -123,26 +126,95 @@ func (m *Model) focusedWorkspace() *Workspace {
 }
 
 func cmdFocus(m *Model, args []string) (string, error) {
+	const usage = "usage: focus next|prev|main|left|right|up|down|parent|mode_toggle"
 	if len(args) != 1 {
-		return "", cmdErrf("usage: focus next|prev|main")
+		return "", cmdErrf(usage)
+	}
+	switch args[0] {
+	case "next", "prev", "main", "left", "right", "up", "down", "parent", "mode_toggle":
+	default:
+		return "", cmdErrf(usage)
 	}
 	ws := m.focusedWorkspace()
-	if ws == nil || len(ws.Windows) == 0 {
+	if ws == nil || ws.WindowCount() == 0 {
 		return "", nil
 	}
-	n := len(ws.Windows)
 	switch args[0] {
-	case "next":
-		ws.Focus = (ws.Focus + 1) % n
-	case "prev":
-		ws.Focus = (ws.Focus - 1 + n) % n
-	case "main":
-		ws.Focus = 0
-	default:
-		return "", cmdErrf("usage: focus next|prev|main")
+	case "next", "prev", "main":
+		all := ws.AllWindows()
+		n := len(all)
+		idx := indexOf(all, ws.Focus)
+		var target int
+		switch args[0] {
+		case "next":
+			if idx < 0 {
+				idx = -1
+			}
+			target = (idx + 1 + n) % n
+		case "prev":
+			if idx < 0 {
+				idx = 0
+			}
+			target = (idx - 1 + n) % n
+		case "main":
+			target = 0
+		}
+		m.setFocus(ws, all[target])
+	case "left", "right", "up", "down":
+		m.focusDirectional(ws, args[0])
+	case "parent":
+		m.focusParent(ws)
+	case "mode_toggle":
+		m.focusModeToggle(ws)
 	}
-	m.markChanged()
 	return "", nil
+}
+
+// swapWindowSlots exchanges the windows occupying indices i and j in
+// ws.AllWindows(), keeping floating/tree membership consistent.
+func (m *Model) swapWindowSlots(ws *Workspace, i, j int) bool {
+	if ws == nil || i == j {
+		return false
+	}
+	tiled := ws.TiledLeaves()
+	tiledCount := len(tiled)
+	all := ws.AllWindows()
+	if i < 0 || j < 0 || i >= len(all) || j >= len(all) {
+		return false
+	}
+	a, b := all[i], all[j]
+	iTiled := i < tiledCount
+	jTiled := j < tiledCount
+	switch {
+	case iTiled && jTiled:
+		return swapLeafWindows(ws.Root, a, b)
+	case !iTiled && !jTiled:
+		fi, fj := i-tiledCount, j-tiledCount
+		ws.Floating[fi], ws.Floating[fj] = ws.Floating[fj], ws.Floating[fi]
+		return true
+	default:
+		var tiledID, floatID WindowID
+		var floatIdx int
+		if iTiled {
+			tiledID, floatID, floatIdx = a, b, j-tiledCount
+		} else {
+			tiledID, floatID, floatIdx = b, a, i-tiledCount
+		}
+		leaf, _ := findLeaf(ws.Root, tiledID)
+		if leaf == nil || floatIdx < 0 || floatIdx >= len(ws.Floating) {
+			return false
+		}
+		leaf.Window = floatID
+		if wf := m.Windows[floatID]; wf != nil {
+			wf.Floating = false
+		}
+		ws.Floating[floatIdx] = tiledID
+		if wt := m.Windows[tiledID]; wt != nil {
+			wt.Floating = true
+			m.initFloatRect(wt)
+		}
+		return true
+	}
 }
 
 func cmdSwap(m *Model, args []string) (string, error) {
@@ -150,24 +222,37 @@ func cmdSwap(m *Model, args []string) (string, error) {
 		return "", cmdErrf("usage: swap next|prev|main")
 	}
 	ws := m.focusedWorkspace()
-	if ws == nil || len(ws.Windows) < 2 || ws.Focus < 0 {
+	if ws == nil {
 		return "", nil
 	}
-	n := len(ws.Windows)
+	all := ws.AllWindows()
+	if len(all) < 2 {
+		return "", nil
+	}
+	idx := indexOf(all, ws.Focus)
+	if idx < 0 {
+		return "", nil
+	}
+	n := len(all)
 	var target int
 	switch args[0] {
 	case "next":
-		target = (ws.Focus + 1) % n
+		target = (idx + 1) % n
 	case "prev":
-		target = (ws.Focus - 1 + n) % n
+		target = (idx - 1 + n) % n
 	case "main":
 		target = 0
 	default:
 		return "", cmdErrf("usage: swap next|prev|main")
 	}
-	ws.Windows[ws.Focus], ws.Windows[target] = ws.Windows[target], ws.Windows[ws.Focus]
-	ws.Focus = target
-	m.markChanged()
+	if target == idx {
+		return "", nil
+	}
+	if m.swapWindowSlots(ws, idx, target) {
+		m.validateFocusContainer(ws)
+		m.pruneFocusHistory(ws)
+		m.markChanged()
+	}
 	return "", nil
 }
 
@@ -176,21 +261,31 @@ func cmdSwap(m *Model, args []string) (string, error) {
 // window so repeated zooms cycle the top of the stack.
 func cmdZoom(m *Model, _ []string) (string, error) {
 	ws := m.focusedWorkspace()
-	if ws == nil || len(ws.Windows) < 2 || ws.Focus < 0 {
+	if ws == nil {
 		return "", nil
 	}
-	if ws.Focus == 0 {
-		ws.Windows[0], ws.Windows[1] = ws.Windows[1], ws.Windows[0]
-		// Keep focus on the window we just demoted? xmonad keeps focus on
-		// the promoted window. Focus follows the window that moved to main.
-		ws.Focus = 0
-	} else {
-		id := ws.Windows[ws.Focus]
-		copy(ws.Windows[1:ws.Focus+1], ws.Windows[0:ws.Focus])
-		ws.Windows[0] = id
-		ws.Focus = 0
+	all := ws.AllWindows()
+	if len(all) < 2 {
+		return "", nil
 	}
-	m.markChanged()
+	idx := indexOf(all, ws.Focus)
+	if idx < 0 {
+		return "", nil
+	}
+	if idx == 0 {
+		promoted := all[1]
+		if m.swapWindowSlots(ws, 0, 1) {
+			m.setFocus(ws, promoted)
+			m.pruneFocusHistory(ws)
+			m.markChanged()
+		}
+	} else {
+		if m.swapWindowSlots(ws, idx, 0) {
+			m.validateFocusContainer(ws)
+			m.pruneFocusHistory(ws)
+			m.markChanged()
+		}
+	}
 	return "", nil
 }
 
@@ -240,7 +335,7 @@ func (m *Model) cycleWorkspaces() []string {
 	var extra []string
 	for _, internal := range m.sortedWorkspaceNames() {
 		ws := m.Workspaces[internal]
-		if len(ws.Windows) == 0 {
+		if ws.WindowCount() == 0 {
 			continue
 		}
 		user := userWorkspaceName(internal)
@@ -307,9 +402,10 @@ func (m *Model) View(userName string, greedy bool) error {
 	if m.Mode == ModeLocked {
 		for _, outID := range m.outputOrder {
 			name := m.ResolveWorkspace(userName, outID)
-			m.ensureWorkspace(name)
+			ws := m.ensureWorkspace(name)
 			m.Outputs[outID].Workspace = name
 			m.Outputs[outID].workspaceAutoAssigned = false
+			ws.FocusContainer = 0
 		}
 		m.markChanged()
 		return nil
@@ -317,21 +413,31 @@ func (m *Model) View(userName string, greedy bool) error {
 
 	out := m.Outputs[m.FocusedOutput]
 	name := m.ResolveWorkspace(userName, m.FocusedOutput)
-	m.ensureWorkspace(name)
+	ws := m.ensureWorkspace(name)
 	if out.Workspace == name {
 		// Viewing the already-shown workspace is still an explicit choice:
 		// it must not be replaced by a later rename-time restoration.
 		out.workspaceAutoAssigned = false
+		if ws.FocusContainer != 0 {
+			ws.FocusContainer = 0
+			m.markChanged()
+		}
 		return nil
 	}
 	if other := m.workspaceVisibleOn(name); other != 0 {
 		if !greedy {
 			m.FocusedOutput = other
+			if ws.FocusContainer != 0 {
+				ws.FocusContainer = 0
+			}
 			m.markChanged()
 			return nil
 		}
 		m.Outputs[other].Workspace = out.Workspace
 		m.Outputs[other].workspaceAutoAssigned = false
+	}
+	if ws.FocusContainer != 0 {
+		ws.FocusContainer = 0
 	}
 	out.Workspace = name
 	out.workspaceAutoAssigned = false
@@ -353,16 +459,37 @@ func cmdSend(m *Model, args []string) (string, error) {
 }
 
 // MoveWindowToWorkspace moves a window to the named internal workspace,
-// appending it to the destination stack and focusing it there.
+// inserting it into the destination's tree or floating list and focusing it
+// there.
 func (m *Model) MoveWindowToWorkspace(w *Window, name string) {
-	if w.Workspace == name {
+	if w == nil || w.Workspace == name {
 		return
 	}
-	m.removeFromWorkspace(w)
-	dst := m.ensureWorkspace(name)
+	originName := w.Workspace
+	origin := m.Workspaces[originName]
+	wasFocused := origin != nil && origin.Focus == w.ID
+	parentID := w.Parent
+	if origin != nil {
+		if w.Floating {
+			origin.Floating = removeWindowID(origin.Floating, w.ID)
+		} else {
+			m.removeWindowFromTree(origin, w.ID)
+		}
+	}
 	w.Workspace = name
-	dst.Windows = append(dst.Windows, w.ID)
-	dst.Focus = len(dst.Windows) - 1
+	dst := m.ensureWorkspace(name)
+	if w.Floating {
+		if indexOf(dst.Floating, w.ID) < 0 {
+			dst.Floating = append(dst.Floating, w.ID)
+		}
+	} else {
+		m.insertWindowLeaf(dst, w.ID)
+	}
+	if origin != nil {
+		m.resetFocusAfterRemoval(origin, w.ID, parentID, wasFocused)
+	}
+	m.setFocus(dst, w.ID)
+	m.pruneFocusHistory(dst)
 	m.markChanged()
 }
 
@@ -480,18 +607,109 @@ func (m *Model) outputInDirection(dir string) OutputID {
 // Layout options
 // ---------------------------------------------------------------------------
 
-func cmdSetLayout(m *Model, args []string) (string, error) {
-	if len(args) != 1 || !ValidLayout(LayoutName(args[0])) {
-		return "", cmdErrf("usage: set-layout tile|monocle")
+const layoutUsage = "usage: layout splith|splitv|stacking|tabbed|monocle|tile | layout toggle split | layout toggle <layout> <layout>..."
+
+func cmdLayout(m *Model, args []string) (string, error) {
+	if len(args) == 0 {
+		return "", cmdErrf(layoutUsage)
 	}
 	ws := m.focusedWorkspace()
 	if ws == nil {
 		return "", cmdErrf("no focused workspace")
 	}
-	if ws.Layout != LayoutName(args[0]) {
-		ws.Layout = LayoutName(args[0])
+	if args[0] == "toggle" {
+		if len(args) == 2 {
+			if args[1] == "split" {
+				m.toggleSplit(ws, !isSplitLayout(ws.Layout))
+				return "", nil
+			}
+			return "", cmdErrf(layoutUsage)
+		}
+		if len(args) < 3 {
+			return "", cmdErrf(layoutUsage)
+		}
+		specs := args[1:]
+		for _, s := range specs {
+			if !validLayoutSpec(s) {
+				return "", cmdErrf("invalid layout %q (want monocle|splith|splitv|stacking|tabbed|tile|left|right|top|bottom)", s)
+			}
+		}
+		cur := currentLayoutSpec(ws)
+		next := specs[0]
+		for i, s := range specs {
+			if s == cur {
+				next = specs[(i+1)%len(specs)]
+				break
+			}
+		}
+		beforeLayout, beforeLoc := ws.Layout, ws.Params.MainLocation
+		applyLayoutSpec(ws, next)
+		if ws.Layout != beforeLayout || ws.Params.MainLocation != beforeLoc {
+			m.markChanged()
+		}
+		return "", nil
+	}
+	if len(args) != 1 {
+		return "", cmdErrf(layoutUsage)
+	}
+	name := LayoutName(args[0])
+	if !ValidLayout(name) {
+		return "", cmdErrf(layoutUsage)
+	}
+	m.applyLayoutName(ws, name)
+	return "", nil
+}
+
+func cmdSplit(m *Model, args []string) (string, error) {
+	const usage = "usage: split h|v|horizontal|vertical|splith|splitv"
+	if len(args) != 1 {
+		return "", cmdErrf(usage)
+	}
+	var axis SplitAxis
+	switch args[0] {
+	case "h", "horizontal", "splith":
+		axis = AxisHorizontal
+	case "v", "vertical", "splitv":
+		axis = AxisVertical
+	default:
+		return "", cmdErrf(usage)
+	}
+	ws := m.focusedWorkspace()
+	if ws == nil {
+		return "", nil
+	}
+	target := m.targetNode(ws)
+	if target == nil {
+		return "", nil
+	}
+	if target.PendingAxis != axis {
+		target.PendingAxis = axis
 		m.markChanged()
 	}
+	return "", nil
+}
+
+func cmdToggleSplit(m *Model, args []string) (string, error) {
+	if len(args) != 0 {
+		return "", cmdErrf("usage: toggle-split")
+	}
+	ws := m.focusedWorkspace()
+	if ws == nil {
+		return "", nil
+	}
+	m.toggleSplit(ws, false)
+	return "", nil
+}
+
+func cmdSetLayout(m *Model, args []string) (string, error) {
+	if len(args) != 1 || !ValidLayout(LayoutName(args[0])) {
+		return "", cmdErrf("usage: set-layout <layout>")
+	}
+	ws := m.focusedWorkspace()
+	if ws == nil {
+		return "", cmdErrf("no focused workspace")
+	}
+	m.applyLayoutName(ws, LayoutName(args[0]))
 	return "", nil
 }
 
@@ -511,7 +729,7 @@ func cmdCycleLayout(m *Model, args []string) (string, error) {
 	}
 	for _, s := range specs {
 		if !validLayoutSpec(s) {
-			return "", cmdErrf("invalid layout %q (want monocle|left|right|top|bottom)", s)
+			return "", cmdErrf("invalid layout %q (want monocle|splith|splitv|stacking|tabbed|tile|left|right|top|bottom)", s)
 		}
 	}
 	ws := m.focusedWorkspace()
@@ -533,7 +751,8 @@ func cmdCycleLayout(m *Model, args []string) (string, error) {
 
 // validLayoutSpec reports whether s is a valid cycle-layout entry.
 func validLayoutSpec(s string) bool {
-	if s == "monocle" {
+	switch LayoutName(s) {
+	case LayoutMonocle, LayoutSplith, LayoutSplitV, LayoutStacking, LayoutTabbed, LayoutTile:
 		return true
 	}
 	_, err := ParseMainLocation(s)
@@ -543,23 +762,25 @@ func validLayoutSpec(s string) bool {
 // currentLayoutSpec returns the cycle-layout spec describing the
 // workspace's current layout.
 func currentLayoutSpec(ws *Workspace) string {
-	if ws.Layout == LayoutMonocle {
-		return "monocle"
+	if ws.Layout == LayoutTile {
+		return string(ws.Params.MainLocation)
 	}
-	return string(ws.Params.MainLocation)
+	if ws.Layout == "" {
+		return string(DefaultLayout)
+	}
+	return string(ws.Layout)
 }
 
 // applyLayoutSpec sets the workspace's layout to match a cycle-layout spec.
-// Switching to monocle preserves the main location so cycling back to a
+// Switching away from tile preserves the main location so cycling back to a
 // tiled spec restores it.
 func applyLayoutSpec(ws *Workspace, spec string) {
-	if spec == "monocle" {
-		ws.Layout = LayoutMonocle
+	if loc, err := ParseMainLocation(spec); err == nil {
+		ws.Layout = LayoutTile
+		ws.Params.MainLocation = loc
 		return
 	}
-	loc, _ := ParseMainLocation(spec)
-	ws.Layout = LayoutTile
-	ws.Params.MainLocation = loc
+	ws.Layout = LayoutName(spec)
 }
 
 // setUsage lists every option the set command accepts. Returned whenever
@@ -796,12 +1017,58 @@ func parseColor(s string) (uint32, error) {
 // Window state toggles
 // ---------------------------------------------------------------------------
 
-func cmdToggleFloat(m *Model, _ []string) (string, error) {
+func cmdToggleFloat(m *Model, args []string) (string, error) {
+	const usage = "usage: toggle-float [<w>x<h>]"
+	if len(args) > 1 {
+		return "", cmdErrf(usage)
+	}
+	var wantW, wantH int32
+	hasSize := len(args) == 1
+	if hasSize {
+		parts := strings.Split(args[0], "x")
+		if len(parts) != 2 {
+			return "", cmdErrf(usage)
+		}
+		wv, err1 := strconv.ParseInt(parts[0], 10, 32)
+		hv, err2 := strconv.ParseInt(parts[1], 10, 32)
+		if err1 != nil || err2 != nil || wv <= 0 || hv <= 0 {
+			return "", cmdErrf(usage)
+		}
+		wantW, wantH = int32(wv), int32(hv)
+	}
 	w := m.FocusedWindow()
 	if w == nil {
 		return "", nil
 	}
-	m.setFloating(w, !w.Floating)
+	if w.Floating {
+		m.setFloating(w, false)
+		return "", nil
+	}
+	m.setFloating(w, true)
+	if hasSize {
+		if w.MinW > 0 && wantW < w.MinW {
+			wantW = w.MinW
+		}
+		if w.MaxW > 0 && wantW > w.MaxW {
+			wantW = w.MaxW
+		}
+		if w.MinH > 0 && wantH < w.MinH {
+			wantH = w.MinH
+		}
+		if w.MaxH > 0 && wantH > w.MaxH {
+			wantH = w.MaxH
+		}
+		if wantW < 1 {
+			wantW = 1
+		}
+		if wantH < 1 {
+			wantH = 1
+		}
+		area := m.outputAreaForWorkspace(w.Workspace)
+		w.FloatRect = area.CenterIn(wantW, wantH)
+		w.pendingFloatCenter = false
+		m.markChanged()
+	}
 	return "", nil
 }
 

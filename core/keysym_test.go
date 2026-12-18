@@ -109,8 +109,7 @@ func TestPointerOpMove(t *testing.T) {
 	m := twoOutputs()
 	m.WindowAdded(10)
 	m.WindowAdded(11)
-	// Stack is [11 10]: window 11 is the main at 0,0 1152x1080 (60% of
-	// 1920).
+	// Default splith: window 11 is the right column at 960,0 960x1080.
 	if !m.StartPointerOp(11, PointerActionMove) {
 		t.Fatal("StartPointerOp failed")
 	}
@@ -118,16 +117,16 @@ func TestPointerOpMove(t *testing.T) {
 	if !w.Floating {
 		t.Fatal("window did not become floating for the move")
 	}
-	if w.FloatRect != (Rect{X: 0, Y: 0, W: 1152, H: 1080}) {
+	if w.FloatRect != (Rect{X: 960, Y: 0, W: 960, H: 1080}) {
 		t.Fatalf("float rect did not adopt the tiled geometry: %v", w.FloatRect)
 	}
 	m.PointerOpDelta(100, 50)
-	if w.FloatRect.X != 100 || w.FloatRect.Y != 50 {
+	if w.FloatRect.X != 1060 || w.FloatRect.Y != 50 {
 		t.Errorf("after delta: %v", w.FloatRect)
 	}
 	// Deltas are cumulative from the start, not incremental.
 	m.PointerOpDelta(10, 10)
-	if w.FloatRect.X != 10 || w.FloatRect.Y != 10 {
+	if w.FloatRect.X != 970 || w.FloatRect.Y != 10 {
 		t.Errorf("cumulative delta not applied from the start rect: %v", w.FloatRect)
 	}
 	m.EndPointerOp()

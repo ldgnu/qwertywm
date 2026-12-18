@@ -167,9 +167,9 @@ func TestPointerBindingMoveOp(t *testing.T) {
 	w1 := f.addWindow()
 	w2 := f.addWindow()
 	f.manageCycle()
-	// w2 (the newer window) holds the main slot, w1 the stack slot.
-	f.windowDimensions(w1, 400, 600)
-	f.windowDimensions(w2, 600, 600)
+	// Default splith: w1 is the left column, w2 the right column.
+	f.windowDimensions(w1, 500, 600)
+	f.windowDimensions(w2, 500, 600)
 	f.renderCycle()
 
 	b.runCommand([]string{"bind-pointer", "Super+Left", "move"})
@@ -200,9 +200,9 @@ func TestPointerBindingMoveOp(t *testing.T) {
 	if got := find(reqs, "river_seat_v1", seatReqOpStartPointer); len(got) != 1 {
 		t.Fatalf("op_start_pointer not sent: %v", reqs)
 	}
-	// The window became floating and keeps its tiled geometry.
+	// The window became floating and keeps its tiled geometry (right half).
 	mw := b.Model().Windows[2]
-	if !mw.Floating || mw.FloatRect != (core.Rect{X: 0, Y: 0, W: 600, H: 600}) {
+	if !mw.Floating || mw.FloatRect != (core.Rect{X: 500, Y: 0, W: 500, H: 600}) {
 		t.Fatalf("window not floating at its tiled rect: floating=%v rect=%v", mw.Floating, mw.FloatRect)
 	}
 	f.renderCycle()
@@ -213,7 +213,7 @@ func TestPointerBindingMoveOp(t *testing.T) {
 	e.PutInt(30)
 	f.server.Send(f.seatID, seatEvOpDelta, e)
 	f.manageCycle()
-	if mw.FloatRect.X != 50 || mw.FloatRect.Y != 30 {
+	if mw.FloatRect.X != 550 || mw.FloatRect.Y != 30 {
 		t.Errorf("after drag: %v", mw.FloatRect)
 	}
 	reqs = f.renderCycle()
@@ -224,8 +224,8 @@ func TestPointerBindingMoveOp(t *testing.T) {
 	d = pos[0].decoder()
 	x, _ := d.Int()
 	y, _ := d.Int()
-	if x != 50 || y != 30 {
-		t.Errorf("dragged window positioned at %d,%d, want 50,30", x, y)
+	if x != 550 || y != 30 {
+		t.Errorf("dragged window positioned at %d,%d, want 550,30", x, y)
 	}
 
 	// Release ends the op.

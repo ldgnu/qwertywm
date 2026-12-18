@@ -45,13 +45,16 @@ func TestWindowAddedJoinsFocusedWorkspaceAndGetsFocus(t *testing.T) {
 	m.WindowAdded(10)
 	m.WindowAdded(11)
 	ws := m.Workspaces["1"]
-	// The new window is inserted at the focused position (insertUp), so it
-	// takes the front of the stack and the previous window slides back.
-	if len(ws.Windows) != 2 || ws.Windows[0] != 11 || ws.Windows[1] != 10 {
-		t.Fatalf("workspace 1 windows = %v, want [11 10]", ws.Windows)
+	// The default layout is splith: the second window opens as a horizontal
+	// sibling to the right of the first.
+	if got := ws.TiledLeaves(); len(got) != 2 || got[0] != 10 || got[1] != 11 {
+		t.Fatalf("workspace 1 leaves = %v, want [10 11]", got)
 	}
-	if ws.Focus != 0 {
-		t.Errorf("focus = %d, want 0 (the newest window's slot)", ws.Focus)
+	if ws.Root == nil || ws.Root.Axis != AxisHorizontal {
+		t.Fatalf("root = %+v, want horizontal container", ws.Root)
+	}
+	if ws.Focus != 11 {
+		t.Errorf("focus = %d, want 11 (the newest window)", ws.Focus)
 	}
 	if fw := m.FocusedWindow(); fw == nil || fw.ID != 11 {
 		t.Errorf("FocusedWindow = %v, want 11", fw)
@@ -63,25 +66,32 @@ func TestWindowClosedFixesFocus(t *testing.T) {
 	for id := WindowID(10); id <= 12; id++ {
 		m.WindowAdded(id)
 	}
-	// Stack is [12 11 10] (each new window inserted at the front).
 	ws := m.Workspaces["1"]
-	ws.Focus = 1 // focus the middle window (11)
+	// Leaves are [10 11 12] in pre-order, focus 12. Focus the middle window
+	// (11); closing it returns focus to the previously focused window (12).
+	m.WindowInteracted(11)
+	if ws.Focus != 11 {
+		t.Fatalf("setup: focus = %d, want 11", ws.Focus)
+	}
 
 	m.WindowClosed(11)
-	if len(ws.Windows) != 2 || ws.Windows[0] != 12 || ws.Windows[1] != 10 {
-		t.Fatalf("windows = %v, want [12 10]", ws.Windows)
+	if got := ws.TiledLeaves(); len(got) != 2 || got[0] != 10 || got[1] != 12 {
+		t.Fatalf("leaves = %v, want [10 12]", got)
 	}
-	if ws.Focus != 1 {
-		t.Errorf("focus = %d, want 1 (window that took the closed slot)", ws.Focus)
+	if ws.Focus != 12 {
+		t.Errorf("focus = %d, want 12 (MRU history)", ws.Focus)
 	}
 
-	m.WindowClosed(10)
-	if ws.Focus != 0 {
-		t.Errorf("focus = %d, want 0", ws.Focus)
-	}
 	m.WindowClosed(12)
-	if ws.Focus != -1 {
-		t.Errorf("focus = %d, want -1 for empty workspace", ws.Focus)
+	if ws.Focus != 10 {
+		t.Errorf("focus = %d, want 10", ws.Focus)
+	}
+	m.WindowClosed(10)
+	if ws.Focus != 0 || ws.Root != nil {
+		t.Errorf("focus = %d root=%v, want 0/nil for empty workspace", ws.Focus, ws.Root)
+	}
+	if len(ws.FocusHistory) != 0 {
+		t.Errorf("focus history = %v, want empty", ws.FocusHistory)
 	}
 }
 
@@ -90,26 +100,26 @@ func TestFocusNextPrevWraps(t *testing.T) {
 	for id := WindowID(10); id <= 12; id++ {
 		m.WindowAdded(id)
 	}
-	// Stack is [12 11 10], focus on 12 (index 0).
+	// Leaves are [10 11 12], focus on 12.
 	ws := m.Workspaces["1"]
-	if ws.Focus != 0 {
-		t.Fatalf("initial focus = %d", ws.Focus)
+	if ws.Focus != 12 {
+		t.Fatalf("initial focus = %d, want 12", ws.Focus)
 	}
-	run(t, m, "focus", "next")
-	if ws.Focus != 1 {
-		t.Errorf("focus next = %d, want 1", ws.Focus)
+	run(t, m, "focus", "next") // wraps to 10
+	if ws.Focus != 10 {
+		t.Errorf("focus next = %d, want 10 (wrap)", ws.Focus)
+	}
+	run(t, m, "focus", "prev") // wraps back to 12
+	if ws.Focus != 12 {
+		t.Errorf("focus prev = %d, want 12 (wrap)", ws.Focus)
 	}
 	run(t, m, "focus", "prev")
-	if ws.Focus != 0 {
-		t.Errorf("focus prev = %d, want 0", ws.Focus)
-	}
-	run(t, m, "focus", "prev")
-	if ws.Focus != 2 {
-		t.Errorf("focus prev from first = %d, want 2 (wrap)", ws.Focus)
+	if ws.Focus != 11 {
+		t.Errorf("focus prev = %d, want 11", ws.Focus)
 	}
 	run(t, m, "focus", "main")
-	if ws.Focus != 0 {
-		t.Errorf("focus main = %d, want 0", ws.Focus)
+	if ws.Focus != 10 {
+		t.Errorf("focus main = %d, want 10", ws.Focus)
 	}
 }
 
@@ -119,27 +129,33 @@ func TestSwapAndZoom(t *testing.T) {
 		m.WindowAdded(id)
 	}
 	ws := m.Workspaces["1"]
+	// Leaves are [10 11 12], focus 12 (index 2).
 
-	// Stack is [12 11 10], focus on 12 (the main). Swap next -> [11 12 10],
-	// focus follows 12 to index 1.
-	run(t, m, "swap", "next")
-	if ws.Windows[0] != 11 || ws.Windows[1] != 12 || ws.Focus != 1 {
-		t.Fatalf("after swap next: windows=%v focus=%d", ws.Windows, ws.Focus)
+	// Swap prev exchanges 12 with 11; focus stays on window 12 (index 1).
+	run(t, m, "swap", "prev")
+	if got := ws.TiledLeaves(); got[0] != 10 || got[1] != 12 || got[2] != 11 {
+		t.Fatalf("after swap prev: leaves=%v, want [10 12 11]", got)
+	}
+	if ws.FocusedIndex() != 1 {
+		t.Fatalf("after swap prev: focus index=%d, want 1", ws.FocusedIndex())
 	}
 
-	// Zoom promotes 12 back to main: [12 11 10].
+	// Zoom promotes 12 to the main slot: [12 10 11], focus follows 12 to 0.
 	run(t, m, "zoom")
-	if ws.Windows[0] != 12 || ws.Windows[1] != 11 || ws.Windows[2] != 10 {
-		t.Fatalf("after zoom: windows=%v", ws.Windows)
+	if got := ws.TiledLeaves(); got[0] != 12 || got[1] != 10 || got[2] != 11 {
+		t.Fatalf("after zoom: leaves=%v, want [12 10 11]", got)
 	}
-	if ws.Focus != 0 {
-		t.Errorf("after zoom: focus=%d, want 0", ws.Focus)
+	if ws.FocusedIndex() != 0 {
+		t.Errorf("after zoom: focus index=%d, want 0", ws.FocusedIndex())
 	}
 
-	// Zoom again while main swaps with the second window: [11 12 10].
+	// Zoom again while main swaps with the second window and promotes it.
 	run(t, m, "zoom")
-	if ws.Windows[0] != 11 || ws.Windows[1] != 12 {
-		t.Fatalf("after second zoom: windows=%v", ws.Windows)
+	if got := ws.TiledLeaves(); got[0] != 10 || got[1] != 12 || got[2] != 11 {
+		t.Fatalf("after second zoom: leaves=%v, want [10 12 11]", got)
+	}
+	if ws.Focus != 10 {
+		t.Errorf("after second zoom: focus=%d, want 10", ws.Focus)
 	}
 }
 
@@ -197,11 +213,14 @@ func TestSendMovesWindow(t *testing.T) {
 	if m.Windows[11].Workspace != "5" {
 		t.Errorf("window 11 workspace = %q, want 5", m.Windows[11].Workspace)
 	}
-	if got := m.Workspaces["1"].Windows; len(got) != 1 || got[0] != 10 {
-		t.Errorf("workspace 1 windows = %v, want [10]", got)
+	if got := m.Workspaces["1"].TiledLeaves(); len(got) != 1 || got[0] != 10 {
+		t.Errorf("workspace 1 leaves = %v, want [10]", got)
 	}
-	if got := m.Workspaces["5"].Windows; len(got) != 1 || got[0] != 11 {
-		t.Errorf("workspace 5 windows = %v, want [11]", got)
+	if got := m.Workspaces["5"].TiledLeaves(); len(got) != 1 || got[0] != 11 {
+		t.Errorf("workspace 5 leaves = %v, want [11]", got)
+	}
+	if got := m.Workspaces["5"].Focus; got != 11 {
+		t.Errorf("workspace 5 focus = %d, want 11", got)
 	}
 	// Focus on workspace 1 falls back to window 10.
 	if fw := m.FocusedWindow(); fw == nil || fw.ID != 10 {

@@ -91,8 +91,8 @@ func TestSecondWindowRetiles(t *testing.T) {
 	if len(props) != 2 {
 		t.Fatalf("got %d propose_dimensions after adding a second window, want 2 (both windows resize)", len(props))
 	}
-	// Default main ratio is 0.6 and the new window takes the main slot:
-	// the new window gets 600 wide, the first one moves to the 400 stack.
+	// Default layout is splith: the two windows share the output equally as
+	// left and right columns.
 	sizes := map[uint32][2]int32{}
 	for _, p := range props {
 		d := p.decoder()
@@ -100,11 +100,11 @@ func TestSecondWindowRetiles(t *testing.T) {
 		h, _ := d.Int()
 		sizes[p.object] = [2]int32{w, h}
 	}
-	if got := sizes[w2]; got != [2]int32{600, 600} {
-		t.Errorf("new window proposed %v, want [600 600] (the main slot)", got)
+	if got := sizes[w2]; got != [2]int32{500, 600} {
+		t.Errorf("new window proposed %v, want [500 600] (right column)", got)
 	}
-	if got := sizes[w1]; got != [2]int32{400, 600} {
-		t.Errorf("first window proposed %v, want [400 600] (moved to the stack)", got)
+	if got := sizes[w1]; got != [2]int32{500, 600} {
+		t.Errorf("first window proposed %v, want [500 600] (left column)", got)
 	}
 }
 
@@ -243,6 +243,11 @@ func TestCommandTriggersManageDirty(t *testing.T) {
 	f, b := newFakeRiver(t)
 	f.addOutput(0, 0, 1000, 600)
 	f.addSeat()
+	f.manageCycle()
+	// Use the legacy tile layout so main-ratio changes geometry.
+	if _, err := b.Model().Dispatch([]string{"set-layout", "tile"}); err != nil {
+		t.Fatal(err)
+	}
 	w1 := f.addWindow()
 	w2 := f.addWindow()
 	f.manageCycle()

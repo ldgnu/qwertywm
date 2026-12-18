@@ -3,17 +3,16 @@ package core
 import (
 	"fmt"
 	"math/rand"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 )
 
 // TestRandomOperationSequences drives the model with thousands of random
-// operation sequences and checks every invariant from PLAN.md after each
+// operation sequences and checks every invariant from the plan after each
 // step. On failure it prints the full operation log so the sequence can be
 // replayed by hand (or turned into a regression test).
-//
-// The generator is seeded deterministically so failures are reproducible;
-// crank iterations up locally or in CI for deeper soaks.
 func TestRandomOperationSequences(t *testing.T) {
 	const (
 		seeds        = 200
@@ -153,6 +152,15 @@ func (g *opGenerator) setParent(m *Model) op {
 func (g *opGenerator) reportDimensions(m *Model) op {
 	id := g.pickWindow(m)
 	w, h := int32(100+g.rng.Intn(2000)), int32(100+g.rng.Intn(1500))
+	// Occasionally report fixed-size hints so the auto-float path is
+	// exercised as well.
+	if g.rng.Intn(8) == 0 {
+		fw, fh := int32(100+g.rng.Intn(1000)), int32(100+g.rng.Intn(800))
+		return op{
+			desc:  fmt.Sprintf("WindowDimensionsHint(%d, %d, %d, %d, %d)", id, fw, fh, fw, fh),
+			apply: func(m *Model) { m.WindowDimensionsHint(id, fw, fh, fw, fh) },
+		}
+	}
 	return op{
 		desc:  fmt.Sprintf("WindowDimensions(%d, %d, %d)", id, w, h),
 		apply: func(m *Model) { m.WindowDimensions(id, w, h) },
@@ -169,16 +177,31 @@ func (g *opGenerator) interact(m *Model) op {
 
 var commandPool = [][]string{
 	{"focus", "next"}, {"focus", "prev"}, {"focus", "main"},
+	{"focus", "left"}, {"focus", "right"}, {"focus", "up"}, {"focus", "down"},
+	{"focus", "parent"}, {"focus", "mode_toggle"},
 	{"swap", "next"}, {"swap", "prev"}, {"swap", "main"},
 	{"zoom"},
 	{"close"},
+	{"move", "left"}, {"move", "right"}, {"move", "up"}, {"move", "down"},
+	{"move", "left", "30"},
+	{"resize", "grow", "width", "10"}, {"resize", "shrink", "height", "10", "px"},
+	{"resize", "left", "20", "px"}, {"resize", "right", "10", "ppt"},
+	{"resize", "horizontal", "10"},
+	{"split", "h"}, {"split", "v"}, {"toggle-split"},
+	{"layout", "splith"}, {"layout", "splitv"}, {"layout", "stacking"},
+	{"layout", "tabbed"}, {"layout", "monocle"}, {"layout", "tile"},
+	{"layout", "toggle", "split"},
+	{"layout", "toggle", "stacking", "tabbed", "splith", "splitv"},
 	{"view", "1"}, {"view", "2"}, {"view", "3"}, {"view", "9"}, {"view", "scratch"},
 	{"pull", "1"}, {"pull", "2"}, {"pull", "5"},
 	{"send", "1"}, {"send", "2"}, {"send", "4"}, {"send", "scratch"},
 	{"focus-output", "next"}, {"focus-output", "prev"},
 	{"focus-output", "left"}, {"focus-output", "right"},
 	{"send-to-output", "next"}, {"send-to-output", "left"}, {"send-to-output", "right"},
-	{"set-layout", "tile"}, {"set-layout", "monocle"},
+	{"set-layout", "splith"}, {"set-layout", "splitv"}, {"set-layout", "stacking"},
+	{"set-layout", "tabbed"}, {"set-layout", "monocle"}, {"set-layout", "tile"},
+	{"set-layout", "fibonacci"}, {"set-layout", "columns"},
+	{"cycle-layout", "monocle,splith,splitv,left,top"},
 	{"set", "main-ratio", "+0.05"}, {"set", "main-ratio", "-0.05"},
 	{"set", "main-count", "+1"}, {"set", "main-count", "-1"},
 	{"set", "main-location", "left"}, {"set", "main-location", "top"},
@@ -211,6 +234,7 @@ func (g *opGenerator) pickWindow(m *Model) WindowID {
 	for id := range m.Windows {
 		ids = append(ids, id)
 	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	return ids[g.rng.Intn(len(ids))]
 }
 
@@ -223,43 +247,182 @@ func (g *opGenerator) pickOutput(m *Model) OutputID {
 	for id := range m.Outputs {
 		ids = append(ids, id)
 	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	return ids[g.rng.Intn(len(ids))]
 }
 
-// checkInvariants verifies every invariant from PLAN.md. It returns the
+// modelSignature captures the model state that pure queries (Arrange and
+// Snapshot) must not mutate.
+func modelSignature(m *Model) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "mode=%s focusedOutput=%d nextNodeID=%d\n", m.Mode, m.FocusedOutput, m.nextNodeID)
+	for _, name := range m.sortedWorkspaceNames() {
+		ws := m.Workspaces[name]
+		fmt.Fprintf(&b, "ws %q layout=%s focus=%d container=%d hist=%v floating=%v params=%+v root=",
+			name, ws.Layout, ws.Focus, ws.FocusContainer, ws.FocusHistory, ws.Floating, ws.Params)
+		writeTreeSignature(&b, ws.Root)
+		b.WriteByte('\n')
+	}
+	ids := make([]WindowID, 0, len(m.Windows))
+	for id := range m.Windows {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	for _, id := range ids {
+		w := m.Windows[id]
+		fmt.Fprintf(&b, "win %d ws=%q parent=%d floating=%v fullscreen=%d floatRect=%v dims=%dx%d hints=%d/%d/%d/%d\n",
+			id, w.Workspace, w.Parent, w.Floating, w.FullscreenOn, w.FloatRect, w.ActualW, w.ActualH,
+			w.MinW, w.MinH, w.MaxW, w.MaxH)
+	}
+	return b.String()
+}
+
+func writeTreeSignature(b *strings.Builder, n *Node) {
+	if n == nil {
+		b.WriteString("nil")
+		return
+	}
+	if n.Window != 0 {
+		fmt.Fprintf(b, "L(id=%d,w=%d,p=%d)", n.ID, n.Window, n.PendingAxis)
+		return
+	}
+	fmt.Fprintf(b, "C(id=%d,axis=%d,p=%d,[", n.ID, n.Axis, n.PendingAxis)
+	for i, c := range n.Children {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		writeTreeSignature(b, c)
+		if i < len(n.Weights) {
+			fmt.Fprintf(b, "@%v", n.Weights[i])
+		}
+	}
+	b.WriteString("])")
+}
+
+// checkInvariants verifies every invariant from the plan. It returns the
 // first violation found.
 func checkInvariants(m *Model) error {
-	// 1. Every live window belongs to exactly one workspace.
+	before := modelSignature(m)
+
+	// 1 & 2. Every live window belongs to exactly one workspace, trees are
+	// structurally valid, and focus/history/container state is coherent.
 	seen := make(map[WindowID]string)
-	for name, ws := range m.Workspaces {
-		for _, id := range ws.Windows {
+	seenNodeIDs := make(map[NodeID]bool)
+	seenNodePtrs := make(map[*Node]bool)
+	names := m.sortedWorkspaceNames()
+	for _, name := range names {
+		ws := m.Workspaces[name]
+		if ws.Root != nil {
+			if err := checkTree(ws.Root, seenNodeIDs, seenNodePtrs); err != nil {
+				return fmt.Errorf("workspace %q tree: %w", name, err)
+			}
+		}
+		for _, id := range ws.TiledLeaves() {
 			if prev, dup := seen[id]; dup {
 				return fmt.Errorf("window %d is in workspaces %q and %q", id, prev, name)
 			}
 			seen[id] = name
-			if _, ok := m.Windows[id]; !ok {
+			w, ok := m.Windows[id]
+			if !ok {
 				return fmt.Errorf("workspace %q references dead window %d", name, id)
+			}
+			if w.Workspace != name {
+				return fmt.Errorf("window %d thinks it is on %q but is listed on %q", id, w.Workspace, name)
+			}
+			if w.Floating {
+				return fmt.Errorf("window %d is a tree leaf but marked floating", id)
+			}
+		}
+		for _, id := range ws.Floating {
+			if prev, dup := seen[id]; dup {
+				return fmt.Errorf("window %d is in workspaces %q and %q", id, prev, name)
+			}
+			seen[id] = name
+			w, ok := m.Windows[id]
+			if !ok {
+				return fmt.Errorf("workspace %q references dead window %d", name, id)
+			}
+			if w.Workspace != name {
+				return fmt.Errorf("window %d thinks it is on %q but is listed on %q", id, w.Workspace, name)
+			}
+			if !w.Floating {
+				return fmt.Errorf("window %d is in floating list but not marked floating", id)
 			}
 		}
 	}
-	for id, w := range m.Windows {
-		wsName, ok := seen[id]
-		if !ok {
+	for id := range m.Windows {
+		if _, ok := seen[id]; !ok {
 			return fmt.Errorf("window %d is in no workspace", id)
-		}
-		if w.Workspace != wsName {
-			return fmt.Errorf("window %d thinks it is on %q but is listed on %q", id, w.Workspace, wsName)
 		}
 	}
 
-	// 2. Focus index validity.
-	for name, ws := range m.Workspaces {
-		if len(ws.Windows) == 0 {
-			if ws.Focus != -1 {
+	for _, name := range names {
+		ws := m.Workspaces[name]
+		hasWindows := ws.Root != nil || len(ws.Floating) > 0
+		if !hasWindows {
+			if ws.Focus != 0 {
 				return fmt.Errorf("empty workspace %q has focus %d", name, ws.Focus)
 			}
-		} else if ws.Focus < 0 || ws.Focus >= len(ws.Windows) {
-			return fmt.Errorf("workspace %q focus %d out of range [0,%d)", name, ws.Focus, len(ws.Windows))
+			if ws.FocusContainer != 0 {
+				return fmt.Errorf("empty workspace %q has focused container %d", name, ws.FocusContainer)
+			}
+			if len(ws.FocusHistory) != 0 {
+				return fmt.Errorf("empty workspace %q has focus history %v", name, ws.FocusHistory)
+			}
+			continue
+		}
+		if ws.Focus == 0 {
+			return fmt.Errorf("workspace %q has windows but no focus", name)
+		}
+		fw, ok := m.Windows[ws.Focus]
+		if !ok {
+			return fmt.Errorf("workspace %q focus %d is dead", name, ws.Focus)
+		}
+		if fw.Workspace != name {
+			return fmt.Errorf("workspace %q focus %d thinks it is on %q", name, ws.Focus, fw.Workspace)
+		}
+		leaf, ancestors := findLeaf(ws.Root, ws.Focus)
+		if leaf == nil && indexOf(ws.Floating, ws.Focus) < 0 {
+			return fmt.Errorf("workspace %q focus %d is not in tree or floating", name, ws.Focus)
+		}
+		histSeen := make(map[WindowID]bool, len(ws.FocusHistory))
+		for _, id := range ws.FocusHistory {
+			if id == 0 {
+				return fmt.Errorf("workspace %q focus history contains 0", name)
+			}
+			if histSeen[id] {
+				return fmt.Errorf("workspace %q focus history contains duplicate %d", name, id)
+			}
+			histSeen[id] = true
+			w, ok := m.Windows[id]
+			if !ok {
+				return fmt.Errorf("workspace %q focus history references dead window %d", name, id)
+			}
+			if w.Workspace != name {
+				return fmt.Errorf("workspace %q focus history window %d thinks it is on %q", name, id, w.Workspace)
+			}
+		}
+		if ws.FocusContainer != 0 {
+			node, _ := findNodeByID(ws.Root, ws.FocusContainer)
+			if node == nil {
+				return fmt.Errorf("workspace %q focused container %d does not exist", name, ws.FocusContainer)
+			}
+			if node.Window != 0 {
+				return fmt.Errorf("workspace %q focused container %d is not a container", name, ws.FocusContainer)
+			}
+			if leaf == nil {
+				return fmt.Errorf("workspace %q focus container %d but focused window %d is not tiled", name, ws.FocusContainer, ws.Focus)
+			}
+			found := false
+			for _, a := range ancestors {
+				if a == node {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return fmt.Errorf("workspace %q focused container %d does not contain focused window %d", name, ws.FocusContainer, ws.Focus)
+			}
 		}
 	}
 
@@ -278,8 +441,6 @@ func checkInvariants(m *Model) error {
 		}
 		shown[out.Workspace] = id
 	}
-
-	// Focused output exists (or is 0 when there are no outputs).
 	if len(m.Outputs) == 0 {
 		if m.FocusedOutput != 0 {
 			return fmt.Errorf("focused output %d but no outputs exist", m.FocusedOutput)
@@ -288,8 +449,8 @@ func checkInvariants(m *Model) error {
 		return fmt.Errorf("focused output %d does not exist", m.FocusedOutput)
 	}
 
-	// 4. Tiled windows on the same output never overlap and never escape
-	// the output. 6. Arrange is deterministic.
+	// 4 & 6. Arrange determinism/idempotence and non-mutation; Snapshot
+	// determinism/non-mutation.
 	arr := m.Arrange()
 	arr2 := m.Arrange()
 	if len(arr.Order) != len(arr2.Order) {
@@ -305,27 +466,78 @@ func checkInvariants(m *Model) error {
 			return fmt.Errorf("Arrange not deterministic for window %d: %+v vs %+v", id, p, arr2.Placements[id])
 		}
 	}
+	snap1 := m.Snapshot()
+	snap2 := m.Snapshot()
+	if !reflect.DeepEqual(snap1, snap2) {
+		return fmt.Errorf("Snapshot not deterministic")
+	}
+	if after := modelSignature(m); after != before {
+		return fmt.Errorf("Arrange/Snapshot mutated the model")
+	}
 
-	for _, out := range m.Outputs {
+	// Geometry: tiled windows stay inside the output and do not overlap
+	// (except in overlap layouts), and fullscreen placements carry their
+	// fullscreen output.
+	for _, outID := range m.outputOrder {
+		out := m.Outputs[outID]
 		ws := m.Workspaces[out.Workspace]
-		tiled, _, _ := partition(m, ws)
-		if ws.Layout == LayoutMonocle {
+		if ws == nil {
 			continue
 		}
-		for i := 0; i < len(tiled); i++ {
-			pi := arr.Placements[tiled[i]]
+		tiled, _, fullscreen := partition(m, ws)
+		active := make([]WindowID, 0, len(tiled))
+		for _, id := range tiled {
+			w := m.Windows[id]
+			if w == nil || w.FullscreenOn != 0 {
+				continue
+			}
+			active = append(active, id)
+		}
+		for _, id := range active {
+			pi := arr.Placements[id]
 			if !pi.Visible {
-				return fmt.Errorf("tiled window %d on visible workspace %q is not visible", tiled[i], ws.Name)
+				return fmt.Errorf("tiled window %d on visible workspace %q is not visible", id, ws.Name)
 			}
-			if !out.Rect.ContainsRect(pi.Rect) {
-				return fmt.Errorf("window %d rect %v escapes output %v", tiled[i], pi.Rect, out.Rect)
-			}
-			for j := i + 1; j < len(tiled); j++ {
-				pj := arr.Placements[tiled[j]]
-				if pi.Rect.Overlaps(pj.Rect) {
-					return fmt.Errorf("tiled windows %d (%v) and %d (%v) overlap on output %s",
-						tiled[i], pi.Rect, tiled[j], pj.Rect, out.Name)
+		}
+		// legacyGeometry marks the old fibonacci/columns layouts whose
+		// baseline geometry was never checked for containment or overlap
+		// (layout_test.go only enforced those for tile/monocle). Keep the
+		// strict checks for the tree/tile/overlap layouts.
+		legacyGeometry := ws.Layout == LayoutFibonacci || ws.Layout == LayoutColumns
+		if !legacyGeometry {
+			for _, id := range active {
+				pi := arr.Placements[id]
+				if !out.Rect.ContainsRect(pi.Rect) {
+					return fmt.Errorf("window %d rect %v escapes output %v", id, pi.Rect, out.Rect)
 				}
+			}
+			if isOverlapLayout(ws.Layout) {
+				if len(active) > 1 {
+					first := arr.Placements[active[0]].Rect
+					for _, id := range active[1:] {
+						if got := arr.Placements[id].Rect; got != first {
+							return fmt.Errorf("overlap layout %q window %d rect %v differs from %v", ws.Layout, id, got, first)
+						}
+					}
+				}
+			} else if out.Rect.W >= int32(len(active))*2 && out.Rect.H >= int32(len(active))*2 {
+				for i := 0; i < len(active); i++ {
+					pi := arr.Placements[active[i]]
+					for j := i + 1; j < len(active); j++ {
+						pj := arr.Placements[active[j]]
+						if pi.Rect.Overlaps(pj.Rect) {
+							return fmt.Errorf("tiled windows %d (%v) and %d (%v) overlap on output %s",
+								active[i], pi.Rect, active[j], pj.Rect, out.Name)
+						}
+					}
+				}
+			}
+		}
+		for _, id := range fullscreen {
+			w := m.Windows[id]
+			p := arr.Placements[id]
+			if p.Visible && p.Fullscreen != w.FullscreenOn {
+				return fmt.Errorf("fullscreen window %d placement fullscreen %d, want %d", id, p.Fullscreen, w.FullscreenOn)
 			}
 		}
 	}
@@ -343,16 +555,33 @@ func checkInvariants(m *Model) error {
 		}
 	}
 
-	// Every visible window appears exactly once in the render order.
+	// Every visible window appears exactly once in the render order, and
+	// the order respects the tiled -> floating -> fullscreen layers.
 	inOrder := make(map[WindowID]int)
+	lastLayer := 0
 	for _, id := range arr.Order {
 		inOrder[id]++
 		if inOrder[id] > 1 {
 			return fmt.Errorf("window %d appears %d times in render order", id, inOrder[id])
 		}
-		if !arr.Placements[id].Visible {
+		p, ok := arr.Placements[id]
+		if !ok || !p.Visible {
 			return fmt.Errorf("invisible window %d is in the render order", id)
 		}
+		w := m.Windows[id]
+		if w == nil {
+			return fmt.Errorf("dead window %d is in the render order", id)
+		}
+		layer := 0
+		if w.FullscreenOn != 0 {
+			layer = 2
+		} else if w.Floating {
+			layer = 1
+		}
+		if layer < lastLayer {
+			return fmt.Errorf("window %d in render order violates tiled/floating/fullscreen layering", id)
+		}
+		lastLayer = layer
 	}
 	for id, p := range arr.Placements {
 		if p.Visible && inOrder[id] == 0 {

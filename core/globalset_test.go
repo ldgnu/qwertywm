@@ -84,16 +84,16 @@ func TestBorderInset(t *testing.T) {
 		t.Errorf("single window with a 2px border = %v, want 1916x1076 at 2,2", got)
 	}
 
-	// Two windows: each is inset within its own slot, so the borders
-	// between them and at every screen edge all fit on screen. The newer
-	// window (11) takes the main slot.
+	// Two windows: default splith gives each half the output; each is inset
+	// within its own slot, so the borders between them and at every screen
+	// edge all fit on screen.
 	m.WindowAdded(11)
 	arr = m.Arrange()
-	if got := arr.Placements[11].Rect; got != (Rect{X: 2, Y: 2, W: 1148, H: 1076}) {
-		t.Errorf("master = %v, want 1148x1076 at 2,2", got)
+	if got := arr.Placements[10].Rect; got != (Rect{X: 2, Y: 2, W: 956, H: 1076}) {
+		t.Errorf("left = %v, want 956x1076 at 2,2", got)
 	}
-	if got := arr.Placements[10].Rect; got != (Rect{X: 1154, Y: 2, W: 764, H: 1076}) {
-		t.Errorf("stack = %v, want 764x1076 at 1154,2", got)
+	if got := arr.Placements[11].Rect; got != (Rect{X: 962, Y: 2, W: 956, H: 1076}) {
+		t.Errorf("right = %v, want 956x1076 at 962,2", got)
 	}
 
 	// A reduced usable area (a bar reserving the top 30px) keeps the top

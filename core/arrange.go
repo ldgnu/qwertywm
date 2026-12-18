@@ -81,16 +81,59 @@ func (m *Model) Arrange() Arrangement {
 		}
 
 		tiled, floating, fullscreen := partition(m, ws)
-		var focusedID WindowID
-		if ws.Focus >= 0 && ws.Focus < len(ws.Windows) {
-			focusedID = ws.Windows[ws.Focus]
+		focusedID := ws.Focus
+
+		// Split tiled windows into those that participate in the tiling
+		// layout and fullscreen tiled leaves, which are skipped by the
+		// layout and rendered in the fullscreen layer.
+		activeTiled := make([]WindowID, 0, len(tiled))
+		skip := make(map[WindowID]bool)
+		for _, id := range tiled {
+			w := m.Windows[id]
+			if w == nil {
+				continue
+			}
+			if w.FullscreenOn != 0 {
+				skip[id] = true
+				continue
+			}
+			activeTiled = append(activeTiled, id)
 		}
 
 		// Lay out the tiled windows within the usable area (the output
 		// minus any layer shell exclusive zones).
 		usable := out.Usable()
-		rects := ComputeLayout(ws.Layout, usable, len(tiled), ws.Params)
-		smartBorderless := m.Borders.SmartBorders && len(tiled) == 1 && len(fullscreen) == 0
+		rects := make(map[WindowID]Rect, len(activeTiled))
+		switch {
+		case isOverlapLayout(ws.Layout):
+			all := ComputeLayout(LayoutMonocle, usable, len(activeTiled), ws.Params)
+			for i, id := range activeTiled {
+				if i < len(all) {
+					rects[id] = all[i]
+				}
+			}
+		case ws.Layout == LayoutTile || ws.Layout == LayoutFibonacci || ws.Layout == LayoutColumns:
+			all := ComputeLayout(ws.Layout, usable, len(activeTiled), ws.Params)
+			for i, id := range activeTiled {
+				if i < len(all) {
+					rects[id] = all[i]
+				}
+			}
+		default:
+			// Layouts driven by the tiling tree (splith/splitv and any
+			// unknown/new layout default to the tree).
+			treeRects := ComputeTreeLayout(ws.Root, usable, ws.Params, skip)
+			for id, r := range treeRects {
+				rects[id] = r
+			}
+		}
+		slots := make([]Rect, 0, len(activeTiled))
+		for _, id := range activeTiled {
+			if r, ok := rects[id]; ok {
+				slots = append(slots, r)
+			}
+		}
+		smartBorderless := m.Borders.SmartBorders && len(activeTiled) == 1 && len(fullscreen) == 0
 		// The compositor draws borders outside the window's content
 		// rectangle, so each window's content must be inset by the border
 		// width within its slot or the outermost borders land outside the
@@ -100,27 +143,33 @@ func (m *Model) Arrange() Arrangement {
 		if smartBorderless {
 			borderInset = 0
 		}
-		for i, id := range tiled {
+		laidOut := make([]WindowID, 0, len(activeTiled))
+		for _, id := range activeTiled {
+			r, ok := rects[id]
+			if !ok {
+				continue
+			}
 			p := arr.Placements[id]
 			p.Visible = true
-			p.Tiled = tiledEdges(rects[i], rects, usable)
-			p.Rect = insetForBorder(rects[i], borderInset)
+			p.Tiled = tiledEdges(r, slots, usable)
+			p.Rect = insetForBorder(r, borderInset)
 			if !smartBorderless {
-				p.Border = m.borderFor(ws, indexOf(ws.Windows, id))
+				p.Border = m.borderFor(ws, id)
 			}
 			arr.Placements[id] = p
+			laidOut = append(laidOut, id)
 		}
-		// Render order within the tiled group is stack order with the
+		// Render order within the tiled group is pre-order with the
 		// focused window raised to the top, so it is visible in layouts
-		// where windows overlap (monocle).
-		tiledOrder = append(tiledOrder, raiseToTop(tiled, focusedID)...)
+		// where windows overlap (monocle/stacking/tabbed).
+		tiledOrder = append(tiledOrder, raiseToTop(laidOut, focusedID)...)
 
 		for _, id := range floating {
 			w := m.Windows[id]
 			p := arr.Placements[id]
 			p.Visible = true
 			p.Rect = w.FloatRect
-			p.Border = m.borderFor(ws, indexOf(ws.Windows, id))
+			p.Border = m.borderFor(ws, id)
 			arr.Placements[id] = p
 		}
 		// The focused floating window likewise renders above its floating
@@ -153,29 +202,39 @@ func (m *Model) Arrange() Arrangement {
 }
 
 // partition splits a workspace's windows into tiled, floating, and
-// fullscreen groups, preserving stack order within each group.
+// fullscreen groups, preserving deterministic order within each group.
+// tiled contains all tree leaves in pre-order, including fullscreen tiled
+// leaves; floating contains ws.Floating without fullscreen windows;
+// fullscreen contains every fullscreen window (tiled or floating).
 func partition(m *Model, ws *Workspace) (tiled, floating, fullscreen []WindowID) {
-	for _, id := range ws.Windows {
+	for _, id := range ws.TiledLeaves() {
 		w := m.Windows[id]
 		if w == nil {
 			continue
 		}
-		switch {
-		case w.FullscreenOn != 0:
+		tiled = append(tiled, id)
+		if w.FullscreenOn != 0 {
 			fullscreen = append(fullscreen, id)
-		case w.Floating:
+		}
+	}
+	for _, id := range ws.Floating {
+		w := m.Windows[id]
+		if w == nil {
+			continue
+		}
+		if w.FullscreenOn != 0 {
+			fullscreen = append(fullscreen, id)
+		} else {
 			floating = append(floating, id)
-		default:
-			tiled = append(tiled, id)
 		}
 	}
 	return tiled, floating, fullscreen
 }
 
-// borderFor returns the border for the window at stack index i of ws.
-func (m *Model) borderFor(ws *Workspace, i int) Border {
+// borderFor returns the border for the given window of ws.
+func (m *Model) borderFor(ws *Workspace, id WindowID) Border {
 	color := m.Borders.UnfocusedColor
-	if i >= 0 && i == ws.Focus && m.workspaceVisibleOn(ws.Name) == m.FocusedOutput {
+	if id != 0 && id == ws.Focus && m.workspaceVisibleOn(ws.Name) == m.FocusedOutput {
 		color = m.Borders.FocusedColor
 	}
 	return Border{Width: m.Borders.Width, Color: color}

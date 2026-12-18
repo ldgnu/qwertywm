@@ -12,9 +12,10 @@ qwertywmctl set border-color-urgent 0xffffff
 qwertywmctl set smart-borders on
 qwertywmctl set gaps 2 2
 qwertywmctl set smart-gaps on
-qwertywmctl set main-ratio 0.5
-qwertywmctl set main-count 1
-qwertywmctl set main-location left
+# Legacy tile-only layout params (default layout is the splith tiling tree):
+# qwertywmctl set main-ratio 0.5
+# qwertywmctl set main-count 1
+# qwertywmctl set main-location left
 qwertywmctl set focus-follows-cursor off
 qwertywmctl set xcursor-theme Bibata-Modern-Ice 24
 qwertywmctl workspace-mode independent
@@ -69,27 +70,53 @@ qwertywmctl bind $mod+Shift+c spawn qwertywmctl reload-config
 qwertywmctl bind $mod+Shift+r spawn qwertywmctl reload-config
 qwertywmctl bind $mod+q close
 
-# ── Foco / layout / ventanas ──
-qwertywmctl bind $mod+h focus prev
-qwertywmctl bind $mod+k focus prev
-qwertywmctl bind $mod+j focus next
-qwertywmctl bind $mod+l focus next
-qwertywmctl bind $mod+Left focus prev
-qwertywmctl bind $mod+Up focus prev
-qwertywmctl bind $mod+Down focus next
-qwertywmctl bind $mod+Right focus next
-qwertywmctl bind $mod+Shift+h swap prev
-qwertywmctl bind $mod+Shift+k swap prev
-qwertywmctl bind $mod+Shift+j swap next
-qwertywmctl bind $mod+Shift+l swap next
-qwertywmctl bind $mod+space cycle-layout monocle,left,top
-qwertywmctl bind $mod+v cycle-layout left,top
+# ── Foco / layout / ventanas (sway-like tiling) ──
+# Foco direccional
+qwertywmctl bind $mod+h focus left
+qwertywmctl bind $mod+j focus down
+qwertywmctl bind $mod+k focus up
+qwertywmctl bind $mod+l focus right
+qwertywmctl bind $mod+Left focus left
+qwertywmctl bind $mod+Down focus down
+qwertywmctl bind $mod+Up focus up
+qwertywmctl bind $mod+Right focus right
+
+# Mover ventanas en el tiling
+qwertywmctl bind $mod+Shift+h move left
+qwertywmctl bind $mod+Shift+j move down
+qwertywmctl bind $mod+Shift+k move up
+qwertywmctl bind $mod+Shift+l move right
+qwertywmctl bind $mod+Shift+Left move left
+qwertywmctl bind $mod+Shift+Down move down
+qwertywmctl bind $mod+Shift+Up move up
+qwertywmctl bind $mod+Shift+Right move right
+
+# Resize de splits
+qwertywmctl bind $mod+Ctrl+h resize shrink width 10 px
+qwertywmctl bind $mod+Ctrl+j resize grow height 10 px
+qwertywmctl bind $mod+Ctrl+k resize shrink height 10 px
+qwertywmctl bind $mod+Ctrl+l resize grow width 10 px
+qwertywmctl bind $mod+Ctrl+Left resize shrink width 10 px
+qwertywmctl bind $mod+Ctrl+Down resize grow height 10 px
+qwertywmctl bind $mod+Ctrl+Up resize shrink height 10 px
+qwertywmctl bind $mod+Ctrl+Right resize grow width 10 px
+
+# Layouts
+qwertywmctl bind $mod+s layout stacking
+qwertywmctl bind $mod+t layout tabbed
+qwertywmctl bind $mod+v layout toggle split
+qwertywmctl bind $mod+space layout toggle stacking tabbed splith splitv
+
+# Foco de contenedor
+qwertywmctl bind $mod+a focus parent
+qwertywmctl bind $mod+Shift+x focus mode_toggle
+
+# Floating / fullscreen / close
+qwertywmctl bind $mod+Shift+space toggle-float 820x710
 qwertywmctl bind $mod+f toggle-fullscreen
-qwertywmctl bind $mod+Shift+space toggle-float
-qwertywmctl bind $mod+Ctrl+h spawn "qwertywmctl set main-ratio -0.05"
-qwertywmctl bind $mod+Ctrl+l spawn "qwertywmctl set main-ratio +0.05"
-qwertywmctl bind $mod+Ctrl+j spawn "qwertywmctl resize vertical -10"
-qwertywmctl bind $mod+Ctrl+k spawn "qwertywmctl resize vertical 10"
+qwertywmctl bind $mod+q close
+
+# Alt+Tab entre workspaces
 qwertywmctl bind $alt+Tab view next
 qwertywmctl bind $alt+Shift+Tab view prev
 

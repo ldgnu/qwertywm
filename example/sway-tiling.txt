@@ -1,0 +1,18 @@
+# sway-style tiling tree: splits, directional focus/move, resize, layouts
+output add DP-1 0 0 1920 1080
+window add term
+window add editor
+window add browser
+show
+# focus the middle window and request a vertical split for the next window
+cmd focus left
+cmd split v
+window add chat
+show
+# move the focused window in the tree (detach/collapse/reinsert)
+cmd move left
+show
+# resize split in percentage points and toggle root orientation
+cmd resize grow width 10 ppt
+cmd layout toggle split
+show

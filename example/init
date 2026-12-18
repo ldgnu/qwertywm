@@ -94,22 +94,44 @@ weirctl bind $mod+m             focus main
 weirctl bind $mod+Shift+j       swap next
 weirctl bind $mod+Shift+k       swap prev
 weirctl bind $mod+Return        zoom          # promote to main / cycle main
+# Sway-style directional focus and container focus:
+# weirctl focus left|right|up|down
+# weirctl focus parent
+# weirctl focus mode_toggle
+# weirctl bind $mod+h          focus left
+# weirctl bind $mod+j          focus down
+# weirctl bind $mod+k          focus up
+# weirctl bind $mod+l          focus right
 
-# Layout adjustments.
+# Layout adjustments (legacy tile/layout compatibility).
 weirctl bind $mod+h             set main-ratio -0.05
 weirctl bind $mod+l             set main-ratio +0.05
 weirctl bind $mod+comma         set main-count +1
 weirctl bind $mod+period        set main-count -1
 weirctl bind $mod+space         cycle-layout monocle,left,top
 weirctl bind $mod+Shift+space   set-layout tile
+# Sway-style split tree layouts:
+# weirctl layout splith|splitv|stacking|tabbed|monocle|tile
+# weirctl split h|v
+# weirctl toggle-split
+# weirctl layout toggle split
+# weirctl layout toggle stacking tabbed splith splitv
+# weirctl bind $mod+v          layout toggle split
+# weirctl bind $mod+s          layout stacking
+# weirctl bind $mod+t          layout tabbed
+# weirctl bind $mod+b          split v
 
 # Floating windows. move/snap/resize float a tiled window in place first.
 weirctl bind $mod+t             toggle-float
+# toggle-float <w>x<h> centers a newly floating window at that size:
+# weirctl toggle-float 820x710
 weirctl bind $mod+f             toggle-fullscreen
 weirctl bind $mod+Alt+h         move left 100
 weirctl bind $mod+Alt+j         move down 100
 weirctl bind $mod+Alt+k         move up 100
 weirctl bind $mod+Alt+l         move right 100
+# Move within the tiling tree (1 arg) or the floating layer (20px):
+# weirctl move left|right|up|down
 weirctl bind $mod+Ctrl+h        snap left
 weirctl bind $mod+Ctrl+j        snap down
 weirctl bind $mod+Ctrl+k        snap up
@@ -118,6 +140,9 @@ weirctl bind $mod+Alt+Shift+h   resize horizontal -100
 weirctl bind $mod+Alt+Shift+j   resize vertical 100
 weirctl bind $mod+Alt+Shift+k   resize vertical -100
 weirctl bind $mod+Alt+Shift+l   resize horizontal 100
+# Sway-style resize in px or percentage points (ppt):
+# weirctl resize shrink|grow width|height <amount> [px|ppt]
+# weirctl resize left|right|up|down <amount> [px|ppt]
 
 # Outputs (monitors). Directions are next|prev|left|right|up|down or an
 # output name from "weirctl get outputs".

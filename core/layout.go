@@ -17,12 +17,18 @@ const (
 type LayoutName string
 
 const (
+	LayoutSplith    LayoutName = "splith"
+	LayoutSplitV    LayoutName = "splitv"
+	LayoutStacking  LayoutName = "stacking"
 	LayoutTile      LayoutName = "tile"
 	LayoutMonocle   LayoutName = "monocle"
 	LayoutTabbed    LayoutName = "tabbed"
 	LayoutFibonacci LayoutName = "fibonacci"
 	LayoutColumns   LayoutName = "columns"
 )
+
+// DefaultLayout is the layout new workspaces start with.
+const DefaultLayout = LayoutSplith
 
 // LayoutParams are the per-workspace knobs that parameterize a layout.
 // Every field is adjustable at runtime via the command interface. The json
@@ -115,10 +121,32 @@ func ComputeLayout(layout LayoutName, area Rect, count int, p LayoutParams) []Re
 // ValidLayout reports whether name is a known layout.
 func ValidLayout(name LayoutName) bool {
 	switch name {
-	case LayoutTile, LayoutMonocle, LayoutTabbed, LayoutFibonacci, LayoutColumns:
+	case LayoutSplith, LayoutSplitV, LayoutStacking,
+		LayoutTile, LayoutMonocle, LayoutTabbed, LayoutFibonacci, LayoutColumns:
 		return true
 	}
 	return false
+}
+
+// isSplitLayout reports whether name is one of the split tree layouts whose
+// geometry comes from the tiling tree's axes.
+func isSplitLayout(name LayoutName) bool {
+	return name == LayoutSplith || name == LayoutSplitV
+}
+
+// isOverlapLayout reports whether name draws all tiled windows in the same
+// full usable area (monocle/stacking/tabbed emulation).
+func isOverlapLayout(name LayoutName) bool {
+	return name == LayoutMonocle || name == LayoutStacking || name == LayoutTabbed
+}
+
+// axisForLayout returns the default split axis for a new insertion under
+// the named layout.
+func axisForLayout(name LayoutName) SplitAxis {
+	if name == LayoutSplitV {
+		return AxisVertical
+	}
+	return AxisHorizontal
 }
 
 // arrangeMonocle gives every window the full usable area.

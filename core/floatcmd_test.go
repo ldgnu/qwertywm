@@ -6,15 +6,14 @@ func TestMoveFloatsAndShifts(t *testing.T) {
 	m := twoOutputs()
 	m.WindowAdded(10)
 	m.WindowAdded(11)
-	// Stack is [11 10]; focus window 10, the stack window at 1152,0
-	// 768x1080.
-	run(t, m, "focus", "next")
+	// Default splith: window 11 is the right half at 960,0 960x1080 and
+	// has focus.
 	run(t, m, "move", "left", "100")
-	w := m.Windows[10]
+	w := m.Windows[11]
 	if !w.Floating {
 		t.Fatal("move did not float the tiled window")
 	}
-	if w.FloatRect != (Rect{X: 1052, Y: 0, W: 768, H: 1080}) {
+	if w.FloatRect != (Rect{X: 860, Y: 0, W: 960, H: 1080}) {
 		t.Errorf("after move left 100: %v", w.FloatRect)
 	}
 	run(t, m, "move", "down", "50")
@@ -92,20 +91,76 @@ func TestViewNextPrev(t *testing.T) {
 	}
 }
 
+func TestToggleFloatWithSize(t *testing.T) {
+	m := twoOutputs()
+	m.WindowAdded(10)
+	run(t, m, "toggle-float", "820x710")
+	w := m.Windows[10]
+	if !w.Floating {
+		t.Fatal("window did not float")
+	}
+	want := Rect{X: (1920 - 820) / 2, Y: (1080 - 710) / 2, W: 820, H: 710}
+	if w.FloatRect != want {
+		t.Fatalf("float rect = %v, want %v", w.FloatRect, want)
+	}
+	if w.pendingFloatCenter {
+		t.Errorf("pendingFloatCenter still set after explicit size")
+	}
+	// Later dimensions reports must not recenter the explicitly sized window.
+	m.WindowDimensions(10, 200, 150)
+	if w.FloatRect != want {
+		t.Errorf("dimensions report moved explicitly sized float: %v", w.FloatRect)
+	}
+
+	// Toggling back to tiled, then floating again with another size.
+	run(t, m, "toggle-float")
+	if w.Floating {
+		t.Fatal("window still floating after toggle")
+	}
+	run(t, m, "toggle-float", "300x200")
+	want = Rect{X: (1920 - 300) / 2, Y: (1080 - 200) / 2, W: 300, H: 200}
+	if w.FloatRect != want {
+		t.Errorf("second sized float = %v, want %v", w.FloatRect, want)
+	}
+
+	// Size hints clamp the requested dimensions.
+	m.WindowAdded(11)
+	m.WindowDimensionsHint(11, 200, 150, 500, 400)
+	run(t, m, "toggle-float", "900x500")
+	w = m.Windows[11]
+	want = Rect{X: (1920 - 500) / 2, Y: (1080 - 400) / 2, W: 500, H: 400}
+	if w.FloatRect != want {
+		t.Errorf("hint-clamped sized float = %v, want %v", w.FloatRect, want)
+	}
+
+	// Invalid size arguments are usage errors.
+	for _, bad := range [][]string{
+		{"toggle-float", "bogus"},
+		{"toggle-float", "820"},
+		{"toggle-float", "0x100"},
+		{"toggle-float", "100x"},
+		{"toggle-float", "820x710", "extra"},
+	} {
+		if _, err := m.Dispatch(bad); err == nil {
+			t.Errorf("Dispatch(%v) succeeded, want error", bad)
+		}
+	}
+}
+
 func TestFocusFollowsCursorPolicy(t *testing.T) {
 	m := twoOutputs()
 	m.WindowAdded(10)
 	m.WindowAdded(11)
-	// Stack is [11 10] with 11 (the main) focused.
+	// Leaves are [10 11]; focus main moves focus to 10.
 	run(t, m, "focus", "main")
 	// Disabled by default: pointer enter does not move focus.
-	m.PointerEntered(10)
-	if fw := m.FocusedWindow(); fw == nil || fw.ID != 11 {
+	m.PointerEntered(11)
+	if fw := m.FocusedWindow(); fw == nil || fw.ID != 10 {
 		t.Fatalf("focus moved on hover while focus-follows-cursor is off")
 	}
 	run(t, m, "set", "focus-follows-cursor", "on")
-	m.PointerEntered(10)
-	if fw := m.FocusedWindow(); fw == nil || fw.ID != 10 {
+	m.PointerEntered(11)
+	if fw := m.FocusedWindow(); fw == nil || fw.ID != 11 {
 		t.Fatalf("focus did not follow the cursor when enabled")
 	}
 }
