@@ -16,7 +16,7 @@ qwertywmctl set smart-gaps on
 # qwertywmctl set main-ratio 0.5
 # qwertywmctl set main-count 1
 # qwertywmctl set main-location left
-qwertywmctl set focus-follows-cursor off
+qwertywmctl set focus-follows-cursor on
 qwertywmctl set xcursor-theme Bibata-Modern-Ice 24
 qwertywmctl workspace-mode independent
 qwertywmctl keyboard-layout -model pc105 -variant deadtilde latam
@@ -117,8 +117,8 @@ qwertywmctl bind $mod+f toggle-fullscreen
 qwertywmctl bind $mod+q close
 
 # Alt+Tab entre workspaces
-qwertywmctl bind $alt+Tab view next
-qwertywmctl bind $alt+Shift+Tab view prev
+qwertywmctl bind $alt+Tab spawn "$bin/qwertywm-ws cycle next"
+qwertywmctl bind $alt+Shift+Tab spawn "$bin/qwertywm-ws cycle prev"
 
 # ── Workspaces: Super+1..0 = 1-10 (HDMI-A-1), Alt+1..0 = 11-20 (DP-3) ──
 for i in 1 2 3 4 5 6 7 8 9; do
@@ -186,3 +186,6 @@ qwertywmctl rule add -app-id mpv workspace 4
 
 qwertywmctl bind-pointer $mod+Left move
 qwertywmctl bind-pointer $mod+Right resize
+
+# qviendo (computer use) — generado desde repo qviendo
+. "$HOME/.config/qwertywm/qviendo.conf"

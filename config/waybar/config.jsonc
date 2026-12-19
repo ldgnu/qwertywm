@@ -48,9 +48,8 @@
     "escape": false,
     "restart-interval": 2,
     "tooltip": true,
-    "on-click": "$HOME/.local/bin/qwertywm-ws-pick",
-    "on-scroll-up": "qwertywmctl view prev",
-    "on-scroll-down": "qwertywmctl view next"
+    "on-scroll-up": "$HOME/.local/bin/qwertywm-ws cycle prev",
+    "on-scroll-down": "$HOME/.local/bin/qwertywm-ws cycle next"
   },
 
   "custom/now": {

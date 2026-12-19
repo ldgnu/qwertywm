@@ -7,12 +7,30 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 
 MONITORS = os.path.expanduser("~/.local/bin/qwerty-monitors")
 LOG_PATH = os.path.expanduser("~/.cache/qwertywm/hotplug.log")
+SYNTHETIC_RE = re.compile(r"^output-[0-9]+$")
+
+
+def is_synthetic(name):
+    return bool(SYNTHETIC_RE.match(str(name or "")))
+
+
+def ws_view(ws):
+    try:
+        subprocess.run(
+            [os.path.expanduser("~/.local/bin/qwertywm-ws"), "view", str(ws)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
 
 def log(msg):
@@ -101,14 +119,19 @@ def handle_state(state, known, prev_focused):
         known = names
         candidate_prev = prev_focused
         if added:
+            if all(is_synthetic(name) for name in added):
+                return known, focused
             log("hotplug added=%s removed=%s" % (
                 ",".join(sorted(added)), ",".join(sorted(removed))))
             apply_monitors()
             time.sleep(0.5)
-            primary, secondary = pick_outputs(outputs)
-            for o in outputs:
-                if not isinstance(o, dict):
-                    continue
+            real_outputs = [
+                o for o in outputs
+                if isinstance(o, dict) and o.get("name")
+                and not is_synthetic(o.get("name"))
+            ]
+            primary, secondary = pick_outputs(real_outputs)
+            for o in real_outputs:
                 name = o.get("name")
                 if name not in added:
                     continue
@@ -118,8 +141,7 @@ def handle_state(state, known, prev_focused):
                     ws = "11"
                 else:
                     continue
-                qctl_ignore("focus-output", name)
-                qctl_ignore("view", ws)
+                ws_view(ws)
             restore = candidate_prev if candidate_prev in names else primary
             if restore:
                 qctl_ignore("focus-output", restore)

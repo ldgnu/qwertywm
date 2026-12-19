@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-# qwertywm-ws — cambia/mueve workspaces respetando el reparto de monitores.
+# qwertywm-ws — cambia/mueve/recorre workspaces respetando el reparto de monitores.
 #
 # Uso: qwertywm-ws view|send|move <1-20>
+#      qwertywm-ws cycle next|prev
 #   1-10  -> output primario (HDMI si existe, si no el de menor x)
 #   11-20 -> output secundario (DP entre los demás, si no otro, si no primario)
 
@@ -11,7 +12,7 @@ import sys
 
 
 def usage():
-    sys.stderr.write("usage: qwertywm-ws view|send|move <1-20>\n")
+    sys.stderr.write("usage: qwertywm-ws view|send|move <1-20> | cycle next|prev\n")
     return 2
 
 
@@ -74,6 +75,12 @@ def pick_outputs(outs):
     return primary["name"], secondary["name"]
 
 
+def range_for(output_name, primary, secondary):
+    if secondary is not None and output_name == secondary and secondary != primary:
+        return 11, 20
+    return 1, 10
+
+
 def run_qctl(args, ignore=False):
     p = subprocess.run(
         ["qwertywmctl", *args],
@@ -111,6 +118,9 @@ def sway_fallback(action, n):
         return run_sway(view_cmd)
     if action == "send":
         return run_sway(send_cmd)
+    if action == "cycle":
+        cmd = "workspace next" if n == "next" else "workspace prev"
+        return run_sway(cmd)
     # move: send y luego view
     rc = run_sway(send_cmd)
     if rc != 0:
@@ -118,12 +128,140 @@ def sway_fallback(action, n):
     return run_sway(view_cmd)
 
 
-def main(argv):
-    if len(argv) != 2 or argv[0] not in ("view", "send", "move"):
+def focused_name(outs):
+    for o in outs:
+        if o.get("focused"):
+            return o.get("name")
+    return outs[0].get("name") if outs else None
+
+
+def ws_of(o):
+    ws = o.get("workspace")
+    return "" if ws is None else str(ws)
+
+
+def detach_ws(n, target, max_attempts=4):
+    """Saca el workspace n de cualquier output que no sea target, mostrando
+    en ese output un workspace libre de su propio rango."""
+    for _ in range(max_attempts):
+        outs = qwertywm_outputs()
+        if outs is None:
+            return False
+        primary, secondary = pick_outputs(outs)
+        other = None
+        for o in outs:
+            if o.get("name") == target:
+                continue
+            if o.get("workspace") is not None and str(o.get("workspace")) == str(n):
+                other = o
+                break
+        if other is None:
+            return True
+
+        lo, hi = range_for(other.get("name"), primary, secondary)
+        used = set()
+        for o in outs:
+            if o.get("workspace") is not None:
+                used.add(str(o.get("workspace")))
+        replacement = None
+        for cand in range(lo, hi + 1):
+            if cand == n:
+                continue
+            if str(cand) not in used:
+                replacement = cand
+                break
+        if replacement is None:
+            return False
+
+        run_qctl(["focus-output", str(other.get("name"))], ignore=True)
+        run_qctl(["view", str(replacement)])
+    return False
+
+
+def view(n, outs=None):
+    if outs is None:
+        outs = qwertywm_outputs()
+    if outs is None:
+        return sway_fallback("view", n)
+
+    primary, secondary = pick_outputs(outs)
+    target = primary if n <= 10 else secondary
+    if target is None:
         return usage()
-    action = argv[0]
+    names = [o.get("name") for o in outs]
+    if target not in names:
+        target = primary
+    if target is None:
+        return usage()
+
+    detach_ws(n, target, 4)
+    run_qctl(["focus-output", target], ignore=True)
+    run_qctl(["view", str(n)])
+
+    # Verificación final; si no quedó donde corresponde, un saneo más.
+    cur = qwertywm_outputs()
+    ok = False
+    if cur is not None:
+        shows = any(
+            o.get("name") == target
+            and o.get("workspace") is not None
+            and str(o.get("workspace")) == str(n)
+            for o in cur
+        )
+        ok = shows and focused_name(cur) == target
+    if not ok:
+        detach_ws(n, target, 4)
+        run_qctl(["focus-output", target], ignore=True)
+        run_qctl(["view", str(n)])
+    return 0
+
+
+def cycle(direction):
+    outs = qwertywm_outputs()
+    if outs is None:
+        return sway_fallback("cycle", direction)
+    primary, secondary = pick_outputs(outs)
+    if not outs or primary is None:
+        return usage()
+
+    fname = focused_name(outs)
+    entry = next((o for o in outs if o.get("name") == fname), None)
+    if entry is None:
+        entry = outs[0]
+        fname = entry.get("name")
+    lo, hi = range_for(fname, primary, secondary)
+
     try:
-        n = int(argv[1])
+        cur = int(str(entry.get("workspace")))
+    except (TypeError, ValueError):
+        cur = None
+    if cur is None or cur < lo or cur > hi:
+        cur = lo
+
+    if direction == "next":
+        new = lo if cur >= hi else cur + 1
+    else:
+        new = hi if cur <= lo else cur - 1
+    return view(new)
+
+
+def main(argv):
+    if len(argv) != 2:
+        return usage()
+    action, arg = argv[0], argv[1]
+
+    if action == "cycle":
+        if arg not in ("next", "prev"):
+            return usage()
+        outs = qwertywm_outputs()
+        if outs is None:
+            return sway_fallback("cycle", arg)
+        return cycle(arg)
+
+    if action not in ("view", "send", "move"):
+        return usage()
+    try:
+        n = int(arg)
     except ValueError:
         return usage()
     if n < 1 or n > 20:
@@ -133,25 +271,16 @@ def main(argv):
     if outs is None:
         return sway_fallback(action, n)
 
-    primary, secondary = pick_outputs(outs)
-    target = primary if n <= 10 else secondary
-    if target is None:
-        return usage()
-
-    if action == "view":
-        run_qctl(["focus-output", target], ignore=True)
-        run_qctl(["view", str(n)])
-        return 0
-
     if action == "send":
         run_qctl(["send", str(n)])
         return 0
 
-    # move
+    if action == "view":
+        return view(n, outs)
+
+    # move: enviar y luego ver el workspace
     run_qctl(["send", str(n)])
-    run_qctl(["focus-output", target], ignore=True)
-    run_qctl(["view", str(n)])
-    return 0
+    return view(n)
 
 
 if __name__ == "__main__":
