@@ -1,56 +1,266 @@
 #!/bin/sh
-# sway-shot: capturas sin apps gráficas.
-#   sway-shot area     zona con slurp (default)
-#   sway-shot screen   monitor con foco, directo
-# Guarda en ~/Pictures/shots y copia al portapapeles.
+# sway-shot: capturas para river/qwertywm sin apps gráficas a la vista.
+# POSIX sh puro; depende de grim (+ slurp/jq/qwertywmctl/swaymsg según modo).
 
-dir="$HOME/Pictures/shots"
-mkdir -p "$dir"
-file="$dir/$(date +%Y%m%d-%H%M%S).png"
+usage() {
+    cat <<'EOF'
+Uso: sway-shot [area|screen|window|full] [OUTPUT] [opciones]
 
-case "${1:-area}" in
-    screen)
-        out=$(qwertywmctl get outputs 2>/dev/null | python3 -c '
-import json, sys
-try:
-    outs = json.load(sys.stdin)
-    print(next((o["name"] for o in outs if o.get("focused")), outs[0]["name"]))
-except Exception:
-    pass
-' 2>/dev/null)
-        if [ -z "$out" ]; then
-            out=$(swaymsg -t get_outputs -r | python3 -c '
-import json, sys
-try:
-    for o in json.load(sys.stdin):
-        if o.get("focused"):
-            print(o["name"]); break
-except Exception:
-    pass
-' 2>/dev/null)
-        fi
-        if [ -z "$out" ]; then
-            out=$(swaymsg -t get_outputs -r | python3 -c '
-import json, sys
-d=json.load(sys.stdin)
-print(next((o["name"] for o in d if o.get("active")), d[0]["name"]))
-' 2>/dev/null)
-        fi
-        grim -o "$out" "$file" || exit 1
-        ;;
-    *)
+Modos:
+  area            Seleccionar un área con slurp (por defecto)
+  screen [OUTPUT] Capturar un monitor (por defecto el enfocado)
+  window          Capturar la ventana enfocada y visible
+  full            Capturar todos los monitores
+
+Opciones:
+  -c, --clip       Copiar al portapapeles sin guardar archivo
+  -n, --no-clip    No copiar al portapapeles
+  -e, --edit       Abrir la captura en swappy (solo si se guarda archivo)
+  -d, --dir DIR    Directorio destino (por defecto $SWAY_SHOT_DIR o ~/Pictures/shots)
+  -q, --quiet      Sin notificaciones
+  -h, --help       Mostrar esta ayuda
+
+Variables:
+  SWAY_SHOT_DIR     Directorio destino por defecto
+  SWAY_SHOT_EDITOR  1 habilita abrir en swappy por defecto
+EOF
+}
+
+err() {
+    printf 'sway-shot: %s\n' "$*" >&2
+}
+
+usage_error() {
+    printf 'sway-shot: %s\n' "$*" >&2
+    printf 'Probá: sway-shot --help\n' >&2
+    exit 2
+}
+
+die() {
+    printf 'sway-shot: %s\n' "$*" >&2
+    exit 1
+}
+
+notify() {
+    [ "$quiet" -eq 1 ] && return 0
+    command -v notify-send >/dev/null 2>&1 || return 0
+    notify-send -a Captura -h string:x-canonical-private-synchronous:sway-shot "$1" "$2" >/dev/null 2>&1 || true
+}
+
+cleanup() {
+    if [ -n "$tmp" ]; then
+        rm -f "$tmp"
+    fi
+    if [ -n "$tmpdir" ]; then
+        rm -rf "$tmpdir"
+    fi
+}
+
+mode=""
+output=""
+clip=0
+no_clip=0
+edit=0
+edit_req=0
+quiet=0
+dir="${SWAY_SHOT_DIR:-$HOME/Pictures/shots}"
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -c|--clip)
+            clip=1
+            shift
+            ;;
+        -n|--no-clip)
+            no_clip=1
+            shift
+            ;;
+        -e|--edit)
+            edit=1
+            edit_req=1
+            shift
+            ;;
+        -d|--dir)
+            [ $# -ge 2 ] || usage_error "falta el argumento de $1"
+            dir="$2"
+            shift 2
+            ;;
+        --dir=*)
+            dir="${1#--dir=}"
+            [ -n "$dir" ] || usage_error "falta el argumento de --dir"
+            shift
+            ;;
+        -q|--quiet)
+            quiet=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --)
+            shift
+            while [ $# -gt 0 ]; do
+                if [ -z "$mode" ]; then
+                    case "$1" in
+                        area|screen|window|full) mode="$1" ;;
+                        *) usage_error "argumento desconocido: $1" ;;
+                    esac
+                elif [ "$mode" = screen ] && [ -z "$output" ]; then
+                    output="$1"
+                else
+                    usage_error "argumento desconocido: $1"
+                fi
+                shift
+            done
+            ;;
+        -*)
+            usage_error "opción desconocida: $1"
+            ;;
+        *)
+            if [ -z "$mode" ]; then
+                case "$1" in
+                    area|screen|window|full) mode="$1" ;;
+                    *) usage_error "argumento desconocido: $1" ;;
+                esac
+            elif [ "$mode" = screen ] && [ -z "$output" ]; then
+                output="$1"
+            else
+                usage_error "argumento desconocido: $1"
+            fi
+            shift
+            ;;
+    esac
+done
+
+mode="${mode:-area}"
+
+if [ "${SWAY_SHOT_EDITOR:-0}" = 1 ]; then
+    edit=1
+fi
+
+if [ "$clip" -eq 1 ] && [ "$no_clip" -eq 1 ]; then
+    usage_error "-c/--clip y -n/--no-clip son incompatibles"
+fi
+if [ "$clip" -eq 1 ] && [ "$edit_req" -eq 1 ]; then
+    usage_error "-c/--clip y -e/--edit son incompatibles"
+fi
+
+command -v grim >/dev/null 2>&1 || die "grim no está instalado"
+
+if [ "$clip" -eq 1 ]; then
+    command -v wl-copy >/dev/null 2>&1 || die "wl-copy no está instalado (necesario con -c/--clip)"
+fi
+
+geom=""
+
+case "$mode" in
+    area)
+        command -v slurp >/dev/null 2>&1 || die "slurp no está instalado"
         geom=$(slurp) || exit 0
-        grim -g "$geom" "$file" || exit 1
+        [ -n "$geom" ] || die "slurp no devolvió geometría"
+        ;;
+    screen)
+        if [ -n "$output" ]; then
+            out="$output"
+        else
+            command -v jq >/dev/null 2>&1 || die "jq no está instalado"
+            if ! command -v qwertywmctl >/dev/null 2>&1 && ! command -v swaymsg >/dev/null 2>&1; then
+                die "no se pudo detectar la salida: faltan qwertywmctl y swaymsg"
+            fi
+            out=""
+            if command -v qwertywmctl >/dev/null 2>&1; then
+                out=$(qwertywmctl get outputs 2>/dev/null | jq -r '([.[] | select(.focused == true)][0] // .[0]).name // empty' 2>/dev/null) || out=""
+            fi
+            if [ -z "$out" ] && command -v swaymsg >/dev/null 2>&1; then
+                out=$(swaymsg -t get_outputs -r 2>/dev/null | jq -r '(([.[] | select(.focused == true)][0] // [.[] | select(.active == true)][0] // .[0]).name) // empty' 2>/dev/null) || out=""
+            fi
+            [ -n "$out" ] || die "no se pudo determinar la salida enfocada"
+        fi
+        ;;
+    window)
+        command -v jq >/dev/null 2>&1 || die "jq no está instalado"
+        command -v qwertywmctl >/dev/null 2>&1 || die "qwertywmctl no está instalado"
+        geom=$(qwertywmctl get windows 2>/dev/null | jq -r '([.[] | select(.focused == true and .visible == true)][0] // empty) | select(.x != null and .y != null and .width > 0 and .height > 0) | "\(.x),\(.y) \(.width)x\(.height)"' 2>/dev/null) || geom=""
+        [ -n "$geom" ] || die "no hay ventana enfocada y visible con geometría válida"
+        ;;
+    full)
         ;;
 esac
 
-wl-copy < "$file" || true
-if command -v notify-send >/dev/null 2>&1; then
-    notify-send -a Captura "Captura guardada" "$(basename "$file")"
+tmp=""
+tmpdir=""
+trap 'cleanup' EXIT
+trap 'cleanup; exit 129' HUP
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
+
+if [ "$clip" -eq 1 ]; then
+    tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/sway-shot.XXXXXX") || die "no se pudo crear directorio temporal"
+    tmp="$tmpdir/captura.png"
+    case "$mode" in
+        area)   grim -g "$geom" "$tmp" ;;
+        screen) grim -o "$out" "$tmp" ;;
+        window) grim -g "$geom" "$tmp" ;;
+        full)   grim "$tmp" ;;
+    esac || die "grim falló"
+    wl-copy < "$tmp" || die "no se pudo copiar al portapapeles"
+    notify "Captura copiada" "Al portapapeles"
+    printf 'Captura copiada al portapapeles\n'
+    exit 0
+fi
+
+mkdir -p "$dir" || die "no se pudo crear el directorio $dir"
+
+base=$(date +%Y%m%d-%H%M%S)
+file="$dir/$base.png"
+n=1
+while [ -e "$file" ]; do
+    file="$dir/$base-$n.png"
+    n=$((n + 1))
+done
+
+tmpdir=$(mktemp -d "$dir/.sway-shot.XXXXXX") || die "no se pudo crear directorio temporal en $dir"
+tmp="$tmpdir/captura.png"
+case "$mode" in
+    area)   grim -g "$geom" "$tmp" ;;
+    screen) grim -o "$out" "$tmp" ;;
+    window) grim -g "$geom" "$tmp" ;;
+    full)   grim "$tmp" ;;
+esac || die "grim falló"
+
+mv -f "$tmp" "$file" || die "no se pudo mover la captura a $file"
+rm -rf "$tmpdir"
+tmp=""
+tmpdir=""
+trap - EXIT HUP INT TERM
+
+copied=0
+if [ "$no_clip" -eq 0 ]; then
+    if ! command -v wl-copy >/dev/null 2>&1; then
+        err "wl-copy no está instalado; la captura se guardó sin copiar al portapapeles"
+    elif wl-copy < "$file"; then
+        copied=1
+    else
+        err "no se pudo copiar al portapapeles"
+    fi
+fi
+
+if [ "$copied" -eq 1 ]; then
+    notify "Captura guardada y copiada" "$(basename "$file")"
+else
+    notify "Captura guardada" "$(basename "$file")"
 fi
 printf 'Captura: %s\n' "$file"
 
-# Anotar/dibujar con swappy si está instalado. SWAY_SHOT_EDITOR=0 lo desactiva.
-if [ "${SWAY_SHOT_EDITOR:-1}" = 1 ] && command -v swappy >/dev/null 2>&1; then
-    setsid -f swappy -f "$file" >/dev/null 2>&1
+if [ "$edit" -eq 1 ]; then
+    if command -v swappy >/dev/null 2>&1; then
+        if command -v setsid >/dev/null 2>&1; then
+            setsid -f swappy -f "$file" >/dev/null 2>&1
+        else
+            swappy -f "$file" >/dev/null 2>&1 &
+        fi
+    else
+        err "swappy no está instalado; no se abrió el editor"
+    fi
 fi
