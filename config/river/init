@@ -42,6 +42,9 @@ sleep 0.6
 "$HOME/.local/bin/qwertywm-ws" view 11
 "$HOME/.local/bin/qwertywm-ws" view 1
 
+# Foco de output al mover el mouse a un monitor vacío (cliente layer-shell)
+"$HOME/.local/bin/qwertywm-pointer-focus" >/dev/null 2>&1 &
+
 # Watcher de hotplug de monitores
 "$HOME/.local/bin/qwerty-hotplug" >/dev/null 2>&1 &
 

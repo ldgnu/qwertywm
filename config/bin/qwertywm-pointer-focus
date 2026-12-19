@@ -1,0 +1,336 @@
+#!/usr/bin/env python3
+"""Cliente layer-shell transparente para foco de output con monitor vacío.
+
+qwertywm hace focus-follows-cursor con pointer_enter sobre ventanas, pero
+river no envía pointer_enter al WM cuando el cursor entra a un monitor sin
+ventanas bajo él. Este helper crea una superficie transparente en la capa
+BOTTOM de cada monitor; al recibir enter/click sobre el escritorio vacío
+llama `qwertywmctl focus-output <name>` (solo si focus_follows_cursor está
+activo), de modo que las ventanas nuevas abran en el monitor bajo el cursor.
+"""
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import warnings
+
+warnings.filterwarnings("ignore")
+
+CACHE_DIR = os.path.expanduser("~/.cache/qwertywm")
+LOG_PATH = os.path.join(CACHE_DIR, "pointer-focus.log")
+LOG_MAX_BYTES = 256 * 1024
+GRACE_SECONDS = 0.6
+RATE_LIMIT_SECONDS = 0.15
+SETTINGS_CACHE_SECONDS = 1.0
+OUTPUTS_CACHE_SECONDS = 5.0
+DEFAULT_FALLBACK_NAMES = ["HDMI-A-1", "DP-3", "DP-1", "eDP-1"]
+
+
+def log(msg):
+    try:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        try:
+            if os.path.getsize(LOG_PATH) > LOG_MAX_BYTES:
+                os.replace(LOG_PATH, LOG_PATH + ".1")
+        except OSError:
+            pass
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        with open(LOG_PATH, "a", encoding="utf-8") as fh:
+            fh.write(f"{stamp} {msg}\n")
+    except Exception:
+        pass
+
+
+def find_mctl():
+    found = shutil.which("qwertywmctl")
+    if found:
+        return found
+    candidate = os.path.expanduser("~/.local/bin/qwertywmctl")
+    if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+        return candidate
+    return "qwertywmctl"
+
+
+def run_mctl(args, timeout=0.5):
+    try:
+        res = subprocess.run(
+            [MCTL, *args],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=timeout,
+        )
+        if res.returncode == 0:
+            return res.stdout
+    except Exception:
+        pass
+    return None
+
+
+MCTL = find_mctl()
+
+
+def main():
+    try:
+        import gi
+        gi.require_version("Gtk", "3.0")
+        gi.require_version("Gdk", "3.0")
+        gi.require_version("GtkLayerShell", "0.1")
+        from gi.repository import Gdk, GLib, GObject, Gtk, GtkLayerShell
+        try:
+            import cairo
+        except Exception:
+            cairo = None
+    except Exception as exc:
+        log(f"imports no disponibles: {exc}")
+        return 0
+
+    try:
+        Gtk.init([])
+        display = Gdk.Display.get_default()
+    except Exception as exc:
+        log(f"sin display: {exc}")
+        return 0
+    if display is None:
+        log("sin display (Gdk.Display.get_default() == None)")
+        return 0
+
+    state = {
+        "windows": [],
+        "outputs": [],
+        "outputs_time": 0.0,
+        "settings_ff": None,
+        "settings_time": 0.0,
+        "last_call": 0.0,
+        "last_output": None,
+        "grace_until": 0.0,
+        "map": {},
+    }
+
+    def fetch_outputs(force=False, timeout=0.5):
+        now = time.monotonic()
+        if not force and state["outputs"] and (now - state["outputs_time"]) < OUTPUTS_CACHE_SECONDS:
+            return state["outputs"]
+        raw = run_mctl(["get", "outputs"], timeout=timeout)
+        if raw:
+            try:
+                data = json.loads(raw)
+                if isinstance(data, list):
+                    parsed = []
+                    for item in data:
+                        if not isinstance(item, dict):
+                            continue
+                        try:
+                            parsed.append({
+                                "name": str(item["name"]),
+                                "x": int(item["x"]),
+                                "y": int(item["y"]),
+                                "width": int(item["width"]),
+                                "height": int(item["height"]),
+                                "focused": bool(item.get("focused", False)),
+                            })
+                        except Exception:
+                            continue
+                    if parsed:
+                        state["outputs"] = parsed
+                        state["outputs_time"] = now
+                        return parsed
+            except Exception as exc:
+                log(f"get outputs inválido: {exc}")
+        return state["outputs"] if state["outputs"] else []
+
+    def output_for_monitor(monitor, index):
+        geom = monitor.get_geometry()
+        geo = (int(geom.x), int(geom.y), int(geom.width), int(geom.height))
+        outputs = fetch_outputs()
+        if outputs:
+            for out in outputs:
+                if (out["x"], out["y"], out["width"], out["height"]) == geo:
+                    return out["name"]
+            # Sin match exacto: el más cercano por posición x,y.
+            nearest = min(
+                outputs,
+                key=lambda o: abs(o["x"] - geo[0]) + abs(o["y"] - geo[1]),
+            )
+            return nearest["name"]
+        # Fallback si qwertywmctl falla: nombre por índice/posición conocida.
+        if index < len(DEFAULT_FALLBACK_NAMES):
+            return DEFAULT_FALLBACK_NAMES[index]
+        return f"DP-{index + 1}"
+
+    def focus_follows_enabled():
+        now = time.monotonic()
+        if state["settings_ff"] is not None and (now - state["settings_time"]) < SETTINGS_CACHE_SECONDS:
+            return state["settings_ff"]
+        raw = run_mctl(["get", "settings"], timeout=0.5)
+        if raw:
+            try:
+                data = json.loads(raw)
+                if isinstance(data, dict) and "focus_follows_cursor" in data:
+                    state["settings_ff"] = bool(data.get("focus_follows_cursor"))
+                    state["settings_time"] = now
+                    return state["settings_ff"]
+            except Exception:
+                pass
+        # Si falla la consulta, usar último valor conocido (False al inicio).
+        return bool(state["settings_ff"])
+
+    def trigger_focus(output_name, reason):
+        if not output_name:
+            return
+        now = time.monotonic()
+        if now < state["grace_until"]:
+            return
+        if now - state["last_call"] < RATE_LIMIT_SECONDS:
+            return
+        if not focus_follows_enabled():
+            return
+        state["last_call"] = now
+        state["last_output"] = output_name
+        try:
+            subprocess.Popen(
+                [MCTL, "focus-output", output_name],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except Exception as exc:
+            log(f"focus-output {output_name} ({reason}) falló: {exc}")
+
+    def on_draw(widget, cr):
+        try:
+            cr.set_operator(cairo.OPERATOR_SOURCE if cairo else 0)
+            cr.set_source_rgba(0, 0, 0, 0)
+            cr.paint()
+            if cairo:
+                cr.set_operator(cairo.OPERATOR_OVER)
+        except Exception:
+            pass
+        return False
+
+    def make_handlers(win_rec):
+        def handler(_widget, _event):
+            trigger_focus(win_rec.get("output"), "enter")
+            return False
+        return handler
+
+    def close_windows():
+        for rec in state["windows"]:
+            try:
+                rec["win"].destroy()
+            except Exception:
+                pass
+        state["windows"] = []
+
+    def build_windows():
+        close_windows()
+        n = display.get_n_monitors()
+        if n == 0:
+            log("sin monitores todavía")
+            return
+        rgba = None
+        try:
+            screen = display.get_default_screen()
+            rgba = screen.get_rgba_visual()
+        except Exception:
+            pass
+        fetch_outputs(force=True, timeout=0.8)
+
+        for i in range(n):
+            try:
+                monitor = display.get_monitor(i)
+                if monitor is None:
+                    continue
+                geom = monitor.get_geometry()
+                output_name = output_for_monitor(monitor, i)
+                win = Gtk.Window()
+                if rgba is not None:
+                    win.set_visual(rgba)
+                win.set_app_paintable(True)
+                win.set_decorated(False)
+                win.set_accept_focus(False)
+                win.set_can_focus(False)
+                win.set_skip_taskbar_hint(True)
+                win.set_skip_pager_hint(True)
+                win.set_default_size(int(geom.width), int(geom.height))
+                win.connect("draw", on_draw)
+                rec = {"win": win, "output": output_name, "monitor": monitor}
+                cb = make_handlers(rec)
+                win.add_events(
+                    Gdk.EventMask.ENTER_NOTIFY_MASK | Gdk.EventMask.BUTTON_PRESS_MASK
+                )
+                win.connect("enter-notify-event", cb)
+                win.connect("button-press-event", cb)
+
+                GtkLayerShell.init_for_window(win)
+                GtkLayerShell.set_layer(win, GtkLayerShell.Layer.BOTTOM)
+                GtkLayerShell.set_monitor(win, monitor)
+                GtkLayerShell.set_anchor(win, GtkLayerShell.Edge.TOP, True)
+                GtkLayerShell.set_anchor(win, GtkLayerShell.Edge.BOTTOM, True)
+                GtkLayerShell.set_anchor(win, GtkLayerShell.Edge.LEFT, True)
+                GtkLayerShell.set_anchor(win, GtkLayerShell.Edge.RIGHT, True)
+                GtkLayerShell.set_exclusive_zone(win, 0)
+                GtkLayerShell.set_keyboard_interactivity(
+                    win, GtkLayerShell.KeyboardMode.NONE
+                )
+                win.show_all()
+                state["windows"].append(rec)
+            except Exception as exc:
+                log(f"error creando superficie monitor {i}: {exc}")
+
+        state["grace_until"] = time.monotonic() + GRACE_SECONDS
+        names = [r["output"] for r in state["windows"]]
+        log(f"listo: {len(state['windows'])} monitores -> {names}")
+
+    def on_monitor_changed(*_args):
+        try:
+            log("hotplug: reconstruyendo superficies")
+            GLib.idle_add(lambda: (build_windows(), False)[1])
+        except Exception as exc:
+            log(f"hotplug falló: {exc}")
+        return False
+
+    try:
+        if GObject.signal_lookup("monitor-added", Gdk.Display):
+            display.connect("monitor-added", on_monitor_changed)
+        if GObject.signal_lookup("monitor-removed", Gdk.Display):
+            display.connect("monitor-removed", on_monitor_changed)
+    except Exception as exc:
+        log(f"no se pudieron conectar señales de monitor: {exc}")
+
+    build_windows()
+
+    def quit_handler(*_args):
+        Gtk.main_quit()
+        return False
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, quit_handler)
+        except Exception:
+            try:
+                signal.signal(sig, lambda *_a: GLib.idle_add(quit_handler))
+            except Exception:
+                pass
+
+    try:
+        Gtk.main()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        close_windows()
+        log("salida limpia")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        log(f"error fatal: {exc}")
+        sys.exit(0)
