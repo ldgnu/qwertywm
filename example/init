@@ -61,6 +61,9 @@ weirctl workspace-mode independent
 # weirctl set focus-follows-cursor on
 # Session persistence/restore is opt-in (helper daemon + restore command):
 # weirctl set session-restore on
+# Used by the helper's session restore planner:
+# weirctl restore-workspace HDMI-A-1 2 fibonacci main-ratio=0.6 main-count=1 main-location=left
+# weirctl restore-window 7 workspace 2 floating 200 150 900 600 fullscreen off focus
 
 # Keyboard layouts. Requires xkbcli (libxkbcommon-tools) on PATH. The
 # -device glob targets specific keyboards by name; run "weirctl list-inputs"

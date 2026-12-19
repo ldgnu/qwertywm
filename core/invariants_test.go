@@ -212,6 +212,8 @@ var commandPool = [][]string{
 	{"toggle-float"},
 	{"toggle-fullscreen"},
 	{"workspace-mode", "locked"}, {"workspace-mode", "independent"},
+	{"restore-workspace", "-", "restored", "fibonacci", "main-ratio=0.55", "main-count=2", "main-location=top"},
+	{"restore-workspace", "-", "restored", "splith", "main-ratio=0.4", "main-location=right"},
 }
 
 func (g *opGenerator) command(_ *Model) op {

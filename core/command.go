@@ -93,6 +93,8 @@ func init() {
 		{"help", "help [command]", "list commands or show usage for one", "queries", cmdHelp},
 
 		{"spawn", "spawn <command...>", "run a shell command", "session", cmdSpawn},
+		{"restore-workspace", "restore-workspace <output|-> <workspace> <layout> [main-ratio=<f>] [main-count=<n>] [main-location=<loc>]", "set a workspace layout/params and show it on an output (session restore)", "session", cmdRestoreWorkspace},
+		{"restore-window", "restore-window <window-id> [workspace <ws>] [floating <x> <y> <w> <h> | tiled] [fullscreen on|off] [focus]", "move/float/fullscreen/focus a window by id (session restore)", "session", cmdRestoreWindow},
 		{"exit", "exit", "end the Wayland session", "session", cmdExit},
 	}
 }
