@@ -103,66 +103,93 @@ func (m *Model) Arrange() Arrangement {
 		// Lay out the tiled windows within the usable area (the output
 		// minus any layer shell exclusive zones).
 		usable := out.Usable()
-		rects := make(map[WindowID]Rect, len(activeTiled))
-		switch {
-		case isOverlapLayout(ws.Layout):
-			all := ComputeLayout(LayoutMonocle, usable, len(activeTiled), ws.Params)
-			for i, id := range activeTiled {
-				if i < len(all) {
-					rects[id] = all[i]
+		var floatLayer []WindowID
+		if isFloatingLayout(ws) {
+			// The floating layout keeps tree leaves in the tree but renders
+			// them in the floating layer: each window uses its FloatRect if
+			// set, otherwise a deterministic cascade rect. Nothing is
+			// mutated here so Arrange stays pure.
+			for idx, id := range activeTiled {
+				w := m.Windows[id]
+				if w == nil {
+					continue
 				}
-			}
-		case ws.Layout == LayoutTile || ws.Layout == LayoutFibonacci || ws.Layout == LayoutColumns:
-			all := ComputeLayout(ws.Layout, usable, len(activeTiled), ws.Params)
-			for i, id := range activeTiled {
-				if i < len(all) {
-					rects[id] = all[i]
+				r := w.FloatRect
+				if r.Empty() {
+					r = floatingCascadeRect(usable, idx)
+				} else {
+					r = clampRectToArea(r, usable)
 				}
-			}
-		default:
-			// Layouts driven by the tiling tree (splith/splitv and any
-			// unknown/new layout default to the tree).
-			treeRects := ComputeTreeLayout(ws.Root, usable, ws.Params, skip)
-			for id, r := range treeRects {
-				rects[id] = r
-			}
-		}
-		slots := make([]Rect, 0, len(activeTiled))
-		for _, id := range activeTiled {
-			if r, ok := rects[id]; ok {
-				slots = append(slots, r)
-			}
-		}
-		smartBorderless := m.Borders.SmartBorders && len(activeTiled) == 1 && len(fullscreen) == 0
-		// The compositor draws borders outside the window's content
-		// rectangle, so each window's content must be inset by the border
-		// width within its slot or the outermost borders land outside the
-		// usable area (off screen, or hidden under a bar's exclusive
-		// zone).
-		borderInset := m.Borders.Width
-		if smartBorderless {
-			borderInset = 0
-		}
-		laidOut := make([]WindowID, 0, len(activeTiled))
-		for _, id := range activeTiled {
-			r, ok := rects[id]
-			if !ok {
-				continue
-			}
-			p := arr.Placements[id]
-			p.Visible = true
-			p.Tiled = tiledEdges(r, slots, usable)
-			p.Rect = insetForBorder(r, borderInset)
-			if !smartBorderless {
+				p := arr.Placements[id]
+				p.Visible = true
+				p.Rect = r
+				p.Tiled = 0
 				p.Border = m.borderFor(ws, id)
+				arr.Placements[id] = p
+				floatLayer = append(floatLayer, id)
 			}
-			arr.Placements[id] = p
-			laidOut = append(laidOut, id)
+		} else {
+			rects := make(map[WindowID]Rect, len(activeTiled))
+			switch {
+			case isOverlapLayout(ws.Layout):
+				all := ComputeLayout(LayoutMonocle, usable, len(activeTiled), ws.Params)
+				for i, id := range activeTiled {
+					if i < len(all) {
+						rects[id] = all[i]
+					}
+				}
+			case ws.Layout == LayoutTile || ws.Layout == LayoutFibonacci || ws.Layout == LayoutColumns:
+				all := ComputeLayout(ws.Layout, usable, len(activeTiled), ws.Params)
+				for i, id := range activeTiled {
+					if i < len(all) {
+						rects[id] = all[i]
+					}
+				}
+			default:
+				// Layouts driven by the tiling tree (splith/splitv and any
+				// unknown/new layout default to the tree).
+				treeRects := ComputeTreeLayout(ws.Root, usable, ws.Params, skip)
+				for id, r := range treeRects {
+					rects[id] = r
+				}
+			}
+			slots := make([]Rect, 0, len(activeTiled))
+			for _, id := range activeTiled {
+				if r, ok := rects[id]; ok {
+					slots = append(slots, r)
+				}
+			}
+			smartBorderless := m.Borders.SmartBorders && len(activeTiled) == 1 && len(fullscreen) == 0
+			// The compositor draws borders outside the window's content
+			// rectangle, so each window's content must be inset by the border
+			// width within its slot or the outermost borders land outside the
+			// usable area (off screen, or hidden under a bar's exclusive
+			// zone).
+			borderInset := m.Borders.Width
+			if smartBorderless {
+				borderInset = 0
+			}
+			laidOut := make([]WindowID, 0, len(activeTiled))
+			for _, id := range activeTiled {
+				r, ok := rects[id]
+				if !ok {
+					continue
+				}
+				p := arr.Placements[id]
+				p.Visible = true
+				p.Tiled = tiledEdges(r, slots, usable)
+				p.Rect = insetForBorder(r, borderInset)
+				if !smartBorderless {
+					p.Border = m.borderFor(ws, id)
+				}
+				arr.Placements[id] = p
+				laidOut = append(laidOut, id)
+			}
+			// Render order within the tiled group is pre-order with the
+			// focused window raised to the top, so it is visible in layouts
+			// where windows overlap (monocle/stacking/tabbed).
+			tiledOrder = append(tiledOrder, raiseToTop(laidOut, focusedID)...)
 		}
-		// Render order within the tiled group is pre-order with the
-		// focused window raised to the top, so it is visible in layouts
-		// where windows overlap (monocle/stacking/tabbed).
-		tiledOrder = append(tiledOrder, raiseToTop(laidOut, focusedID)...)
 
 		for _, id := range floating {
 			w := m.Windows[id]
@@ -171,10 +198,11 @@ func (m *Model) Arrange() Arrangement {
 			p.Rect = w.FloatRect
 			p.Border = m.borderFor(ws, id)
 			arr.Placements[id] = p
+			floatLayer = append(floatLayer, id)
 		}
 		// The focused floating window likewise renders above its floating
-		// siblings.
-		floatOrder = append(floatOrder, raiseToTop(floating, focusedID)...)
+		// siblings (including floating-layout tree leaves).
+		floatOrder = append(floatOrder, raiseToTop(floatLayer, focusedID)...)
 
 		for _, id := range fullscreen {
 			w := m.Windows[id]

@@ -24,14 +24,15 @@ type Snapshot struct {
 // everything configurable with "set" is also queryable. Colors are
 // 0xRRGGBBAA strings to match the format "set" accepts.
 type SettingsSnapshot struct {
-	BorderWidth          int32  `json:"border_width"`
-	BorderColorFocused   string `json:"border_color_focused"`
-	BorderColorUnfocused string `json:"border_color_unfocused"`
-	BorderColorUrgent    string `json:"border_color_urgent"`
-	SmartBorders         bool   `json:"smart_borders"`
-	FocusFollowsCursor   bool   `json:"focus_follows_cursor"`
-	XcursorTheme         string `json:"xcursor_theme,omitempty"`
-	XcursorSize          uint32 `json:"xcursor_size,omitempty"`
+	BorderWidth          int32      `json:"border_width"`
+	BorderColorFocused   string     `json:"border_color_focused"`
+	BorderColorUnfocused string     `json:"border_color_unfocused"`
+	BorderColorUrgent    string     `json:"border_color_urgent"`
+	SmartBorders         bool       `json:"smart_borders"`
+	FocusFollowsCursor   bool       `json:"focus_follows_cursor"`
+	DefaultLayout        LayoutName `json:"default_layout"`
+	XcursorTheme         string     `json:"xcursor_theme,omitempty"`
+	XcursorSize          uint32     `json:"xcursor_size,omitempty"`
 }
 
 type BindingSnapshot struct {
@@ -161,6 +162,7 @@ func (m *Model) Snapshot() Snapshot {
 			BorderColorUrgent:    colorString(m.Borders.UrgentColor),
 			SmartBorders:         m.Borders.SmartBorders,
 			FocusFollowsCursor:   m.FocusFollowsCursor,
+			DefaultLayout:        m.defaultLayout(),
 			XcursorTheme:         m.XcursorTheme,
 			XcursorSize:          m.XcursorSize,
 		},

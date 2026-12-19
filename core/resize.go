@@ -133,7 +133,8 @@ func cmdResize(m *Model, args []string) (string, error) {
 	if w == nil || w.FullscreenOn != 0 {
 		return "", nil
 	}
-	if w.Floating {
+	if m.isEffectivelyFloating(w) {
+		m.ensureFloatRect(w)
 		m.resizeFloating(w, mode, dim, amount, unit)
 		return "", nil
 	}

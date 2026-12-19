@@ -188,6 +188,11 @@ type Model struct {
 	// startup. More are created on demand by view/send.
 	DefaultWorkspaces []string
 
+	// DefaultLayout is the layout newly created workspaces start with.
+	// Changing it also retargets existing workspaces that still use the
+	// previous default, leaving workspaces with an explicit layout alone.
+	DefaultLayout LayoutName
+
 	// DefaultParams are the layout parameters newly created workspaces
 	// start with. Setting a layout option to an absolute value updates
 	// this along with every existing workspace; relative (+/-) adjustments
@@ -292,6 +297,7 @@ func NewModel() *Model {
 		Outputs:           make(map[OutputID]*Output),
 		Mode:              ModeIndependent,
 		DefaultWorkspaces: names,
+		DefaultLayout:     LayoutSplith,
 		DefaultParams:     DefaultLayoutParams(),
 		Borders:           DefaultBorders(),
 		Bindings:          make(map[bindingKey]Binding),
@@ -315,6 +321,13 @@ func (m *Model) markChanged() { m.changed = true }
 // Workspace helpers
 // ---------------------------------------------------------------------------
 
+func (m *Model) defaultLayout() LayoutName {
+	if ValidLayout(m.DefaultLayout) {
+		return m.DefaultLayout
+	}
+	return DefaultLayout
+}
+
 // ensureWorkspace returns the workspace with the given internal name,
 // creating it if necessary.
 func (m *Model) ensureWorkspace(name string) *Workspace {
@@ -323,7 +336,7 @@ func (m *Model) ensureWorkspace(name string) *Workspace {
 	}
 	ws := &Workspace{
 		Name:   name,
-		Layout: DefaultLayout,
+		Layout: m.defaultLayout(),
 		Params: m.DefaultParams,
 	}
 	m.Workspaces[name] = ws
@@ -923,6 +936,48 @@ func (m *Model) outputAreaForWorkspace(name string) Rect {
 		return out.Usable()
 	}
 	return Rect{W: 1920, H: 1080}
+}
+
+// isEffectivelyFloating reports whether w should be moved/resized through
+// FloatRect rather than the tiling tree. Windows in a workspace using the
+// floating layout behave like floating windows while remaining tree leaves.
+func (m *Model) isEffectivelyFloating(w *Window) bool {
+	if w == nil {
+		return false
+	}
+	if w.Floating {
+		return true
+	}
+	return isFloatingLayout(m.Workspaces[w.Workspace])
+}
+
+// ensureFloatRect gives w a non-empty FloatRect for floating-style commands.
+// A window in the floating layout gets the same deterministic cascade rect
+// Arrange renders when it has none yet, without leaving the tiling tree.
+func (m *Model) ensureFloatRect(w *Window) bool {
+	if w == nil {
+		return false
+	}
+	if !w.FloatRect.Empty() {
+		return true
+	}
+	if w.Floating {
+		m.initFloatRect(w)
+		return !w.FloatRect.Empty()
+	}
+	ws := m.Workspaces[w.Workspace]
+	if isFloatingLayout(ws) {
+		if leaf, _ := findLeaf(ws.Root, w.ID); leaf != nil {
+			active, _ := m.activeTiledWindows(ws)
+			idx := indexOf(active, w.ID)
+			if idx < 0 {
+				idx = 0
+			}
+			w.FloatRect = floatingCascadeRect(m.outputAreaForWorkspace(ws.Name), idx)
+			return !w.FloatRect.Empty()
+		}
+	}
+	return false
 }
 
 // initFloatRect gives a floating window an initial FloatRect when it has

@@ -3,12 +3,18 @@ package core
 import "strconv"
 
 // floatFocused returns the focused window, converting it to floating at its
-// current geometry first if it is tiled. Returns nil if there is no focused
-// window or it is fullscreen.
+// current geometry first if it is tiled. Windows on a workspace using the
+// floating layout stay tree leaves: they only get a FloatRect initialized if
+// they have none. Returns nil if there is no focused window or it is
+// fullscreen.
 func (m *Model) floatFocused() *Window {
 	w := m.FocusedWindow()
 	if w == nil || w.FullscreenOn != 0 {
 		return nil
+	}
+	if m.isEffectivelyFloating(w) {
+		m.ensureFloatRect(w)
+		return w
 	}
 	if !w.Floating {
 		// Adopt the current tiled geometry so the transition is seamless,

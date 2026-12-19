@@ -20,6 +20,7 @@ qwertywmctl set focus-follows-cursor on
 qwertywmctl set xcursor-theme Bibata-Modern-Ice 24
 qwertywmctl workspace-mode independent
 qwertywmctl keyboard-layout -model pc105 -variant deadtilde latam
+qwertywmctl set default-layout fibonacci
 
 # ── Terminal y apps TUI ──
 qwertywmctl bind $mod+Return spawn $terminal

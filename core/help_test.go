@@ -27,3 +27,18 @@ func TestHelpListsEveryCommandInAKnownGroup(t *testing.T) {
 		}
 	}
 }
+
+// TestHelpLayoutsExposeExtendedLayouts ensures the new floating/fibonacci/
+// columns layouts are discoverable from the layout command's help.
+func TestHelpLayoutsExposeExtendedLayouts(t *testing.T) {
+	m := twoOutputs()
+	for _, layout := range []string{"fibonacci", "columns", "floating"} {
+		out := run(t, m, "help", "layout")
+		if !strings.Contains(out, layout) {
+			t.Errorf("help layout does not mention %q:\n%s", layout, out)
+		}
+		if !strings.Contains(run(t, m, "help", "cycle-layout"), layout) {
+			t.Errorf("help cycle-layout does not mention %q", layout)
+		}
+	}
+}

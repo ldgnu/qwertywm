@@ -25,9 +25,11 @@ const (
 	LayoutTabbed    LayoutName = "tabbed"
 	LayoutFibonacci LayoutName = "fibonacci"
 	LayoutColumns   LayoutName = "columns"
+	LayoutFloating  LayoutName = "floating"
 )
 
-// DefaultLayout is the layout new workspaces start with.
+// DefaultLayout is the layout new workspaces start with when the model has
+// not configured another one.
 const DefaultLayout = LayoutSplith
 
 // LayoutParams are the per-workspace knobs that parameterize a layout.
@@ -122,10 +124,62 @@ func ComputeLayout(layout LayoutName, area Rect, count int, p LayoutParams) []Re
 func ValidLayout(name LayoutName) bool {
 	switch name {
 	case LayoutSplith, LayoutSplitV, LayoutStacking,
-		LayoutTile, LayoutMonocle, LayoutTabbed, LayoutFibonacci, LayoutColumns:
+		LayoutTile, LayoutMonocle, LayoutTabbed, LayoutFibonacci, LayoutColumns,
+		LayoutFloating:
 		return true
 	}
 	return false
+}
+
+// isFloatingLayout reports whether ws is in the dwm-style floating layout:
+// tree leaves are kept in the tree but rendered and manipulated as floating
+// windows.
+func isFloatingLayout(ws *Workspace) bool {
+	return ws != nil && ws.Layout == LayoutFloating
+}
+
+// floatingCascadeRect returns the deterministic default rectangle for the
+// idx-th window in the floating layout: two thirds of the area, centered and
+// offset by idx*32 pixels, clamped so it stays entirely within area. It is a
+// pure function used by Arrange so rendering never mutates the model.
+func floatingCascadeRect(area Rect, idx int) Rect {
+	if area.Empty() {
+		return Rect{}
+	}
+	w := int32(int64(area.W) * 2 / 3)
+	h := int32(int64(area.H) * 2 / 3)
+	if w < 1 {
+		w = 1
+	}
+	if h < 1 {
+		h = 1
+	}
+	if w > area.W {
+		w = area.W
+	}
+	if h > area.H {
+		h = area.H
+	}
+	if idx < 0 {
+		idx = 0
+	}
+	x := int64(area.X) + int64(area.W-w)/2 + int64(idx)*32
+	y := int64(area.Y) + int64(area.H-h)/2 + int64(idx)*32
+	maxX := int64(area.X) + int64(area.W-w)
+	maxY := int64(area.Y) + int64(area.H-h)
+	if x > maxX {
+		x = maxX
+	}
+	if x < int64(area.X) {
+		x = int64(area.X)
+	}
+	if y > maxY {
+		y = maxY
+	}
+	if y < int64(area.Y) {
+		y = int64(area.Y)
+	}
+	return Rect{X: int32(x), Y: int32(y), W: w, H: h}
 }
 
 // isSplitLayout reports whether name is one of the split tree layouts whose

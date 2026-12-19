@@ -45,6 +45,11 @@ weirctl set main-ratio 0.6                   # main area fraction (0.1-0.9)
 weirctl set main-count 1                     # windows in the main area
 weirctl set main-location left               # left|right|top|bottom
 
+# Default layout for new workspaces. Changing it also retargets existing
+# workspaces that still use the previous default; workspaces with an
+# explicit layout are left alone.
+weirctl set default-layout splith            # splith|splitv|stacking|tabbed|monocle|floating|fibonacci|columns|tile
+
 # Workspaces: "independent" (xmonad/dwm: each output views any workspace)
 # or "locked" (gnome-style: switching desktops retargets every output).
 weirctl workspace-mode independent
@@ -111,7 +116,7 @@ weirctl bind $mod+period        set main-count -1
 weirctl bind $mod+space         cycle-layout monocle,left,top
 weirctl bind $mod+Shift+space   set-layout tile
 # Sway-style split tree layouts:
-# weirctl layout splith|splitv|stacking|tabbed|monocle|tile
+# weirctl layout splith|splitv|stacking|tabbed|monocle|floating|fibonacci|columns|tile
 # weirctl split h|v
 # weirctl toggle-split
 # weirctl layout toggle split

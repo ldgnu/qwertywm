@@ -33,7 +33,13 @@ func (m *Model) StartPointerOp(id WindowID, action PointerAction) bool {
 	if action != PointerActionMove && action != PointerActionResize {
 		return false
 	}
-	if !w.Floating {
+	if w.Floating || isFloatingLayout(m.Workspaces[w.Workspace]) {
+		// A window in the floating layout behaves like a floating window
+		// but keeps its leaf in the tiling tree.
+		if !m.ensureFloatRect(w) {
+			return false
+		}
+	} else if !w.Floating {
 		// Adopt the window's current tiled geometry as its float rect so
 		// the transition to floating is visually seamless.
 		arr := m.Arrange()

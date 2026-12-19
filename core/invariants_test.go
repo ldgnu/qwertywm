@@ -190,6 +190,7 @@ var commandPool = [][]string{
 	{"split", "h"}, {"split", "v"}, {"toggle-split"},
 	{"layout", "splith"}, {"layout", "splitv"}, {"layout", "stacking"},
 	{"layout", "tabbed"}, {"layout", "monocle"}, {"layout", "tile"},
+	{"layout", "fibonacci"}, {"layout", "columns"}, {"layout", "floating"},
 	{"layout", "toggle", "split"},
 	{"layout", "toggle", "stacking", "tabbed", "splith", "splitv"},
 	{"view", "1"}, {"view", "2"}, {"view", "3"}, {"view", "9"}, {"view", "scratch"},
@@ -200,8 +201,9 @@ var commandPool = [][]string{
 	{"send-to-output", "next"}, {"send-to-output", "left"}, {"send-to-output", "right"},
 	{"set-layout", "splith"}, {"set-layout", "splitv"}, {"set-layout", "stacking"},
 	{"set-layout", "tabbed"}, {"set-layout", "monocle"}, {"set-layout", "tile"},
-	{"set-layout", "fibonacci"}, {"set-layout", "columns"},
+	{"set-layout", "fibonacci"}, {"set-layout", "columns"}, {"set-layout", "floating"},
 	{"cycle-layout", "monocle,splith,splitv,left,top"},
+	{"set", "default-layout", "splith"}, {"set", "default-layout", "fibonacci"},
 	{"set", "main-ratio", "+0.05"}, {"set", "main-ratio", "-0.05"},
 	{"set", "main-count", "+1"}, {"set", "main-count", "-1"},
 	{"set", "main-location", "left"}, {"set", "main-location", "top"},
@@ -255,7 +257,7 @@ func (g *opGenerator) pickOutput(m *Model) OutputID {
 // Snapshot) must not mutate.
 func modelSignature(m *Model) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "mode=%s focusedOutput=%d nextNodeID=%d\n", m.Mode, m.FocusedOutput, m.nextNodeID)
+	fmt.Fprintf(&b, "mode=%s focusedOutput=%d nextNodeID=%d defaultLayout=%s\n", m.Mode, m.FocusedOutput, m.nextNodeID, m.DefaultLayout)
 	for _, name := range m.sortedWorkspaceNames() {
 		ws := m.Workspaces[name]
 		fmt.Fprintf(&b, "ws %q layout=%s focus=%d container=%d hist=%v floating=%v params=%+v root=",
@@ -502,7 +504,8 @@ func checkInvariants(m *Model) error {
 		// legacyGeometry marks the old fibonacci/columns layouts whose
 		// baseline geometry was never checked for containment or overlap
 		// (layout_test.go only enforced those for tile/monocle). Keep the
-		// strict checks for the tree/tile/overlap layouts.
+		// strict checks for the tree/tile/overlap layouts; the floating
+		// layout must stay inside the output but intentionally overlaps.
 		legacyGeometry := ws.Layout == LayoutFibonacci || ws.Layout == LayoutColumns
 		if !legacyGeometry {
 			for _, id := range active {
@@ -520,7 +523,7 @@ func checkInvariants(m *Model) error {
 						}
 					}
 				}
-			} else if out.Rect.W >= int32(len(active))*2 && out.Rect.H >= int32(len(active))*2 {
+			} else if ws.Layout != LayoutFloating && out.Rect.W >= int32(len(active))*2 && out.Rect.H >= int32(len(active))*2 {
 				for i := 0; i < len(active); i++ {
 					pi := arr.Placements[active[i]]
 					for j := i + 1; j < len(active); j++ {
@@ -573,9 +576,10 @@ func checkInvariants(m *Model) error {
 			return fmt.Errorf("dead window %d is in the render order", id)
 		}
 		layer := 0
+		ws := m.Workspaces[w.Workspace]
 		if w.FullscreenOn != 0 {
 			layer = 2
-		} else if w.Floating {
+		} else if w.Floating || isFloatingLayout(ws) {
 			layer = 1
 		}
 		if layer < lastLayer {

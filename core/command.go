@@ -69,11 +69,11 @@ func init() {
 		{"focus-output", "focus-output next|prev|left|right|up|down|<name>", "focus another output", "outputs", cmdFocusOutput},
 		{"send-to-output", "send-to-output next|prev|left|right|up|down|<name>", "move the focused window to another output", "outputs", cmdSendToOutput},
 
-		{"layout", "layout splith|splitv|stacking|tabbed|monocle|tile | layout toggle split | layout toggle <layout> <layout>...", "set the workspace/container layout or toggle between layouts", "layout", cmdLayout},
+		{"layout", "layout splith|splitv|stacking|tabbed|monocle|floating|fibonacci|columns|tile | layout toggle split | layout toggle <layout> <layout>...", "set the workspace/container layout or toggle between layouts", "layout", cmdLayout},
 		{"split", "split h|v|horizontal|vertical|splith|splitv", "set the next split orientation for the focused node", "layout", cmdSplit},
 		{"toggle-split", "toggle-split", "toggle the split axis of the focused container (or workspace layout)", "layout", cmdToggleSplit},
 		{"set-layout", "set-layout <layout>", "alias of layout <layout>", "layout", cmdSetLayout},
-		{"cycle-layout", "cycle-layout <l>[,<l>...]", "cycle through layouts (splith|splitv|stacking|tabbed|monocle|tile|left|right|top|bottom)", "layout", cmdCycleLayout},
+		{"cycle-layout", "cycle-layout <l>[,<l>...]", "cycle through layouts (splith|splitv|stacking|tabbed|monocle|floating|fibonacci|columns|tile|left|right|top|bottom)", "layout", cmdCycleLayout},
 
 		{"set", "set <option> <value...>", "set a layout, appearance, or behavior option (run \"set\" alone to list them)", "settings", cmdSet},
 
@@ -607,7 +607,9 @@ func (m *Model) outputInDirection(dir string) OutputID {
 // Layout options
 // ---------------------------------------------------------------------------
 
-const layoutUsage = "usage: layout splith|splitv|stacking|tabbed|monocle|tile | layout toggle split | layout toggle <layout> <layout>..."
+const layoutUsage = "usage: layout splith|splitv|stacking|tabbed|monocle|floating|fibonacci|columns|tile | layout toggle split | layout toggle <layout> <layout>..."
+
+const invalidLayoutSpecError = "invalid layout %q (want monocle|splith|splitv|stacking|tabbed|floating|fibonacci|columns|tile|left|right|top|bottom)"
 
 func cmdLayout(m *Model, args []string) (string, error) {
 	if len(args) == 0 {
@@ -631,7 +633,7 @@ func cmdLayout(m *Model, args []string) (string, error) {
 		specs := args[1:]
 		for _, s := range specs {
 			if !validLayoutSpec(s) {
-				return "", cmdErrf("invalid layout %q (want monocle|splith|splitv|stacking|tabbed|tile|left|right|top|bottom)", s)
+				return "", cmdErrf(invalidLayoutSpecError, s)
 			}
 		}
 		cur := currentLayoutSpec(ws)
@@ -729,7 +731,7 @@ func cmdCycleLayout(m *Model, args []string) (string, error) {
 	}
 	for _, s := range specs {
 		if !validLayoutSpec(s) {
-			return "", cmdErrf("invalid layout %q (want monocle|splith|splitv|stacking|tabbed|tile|left|right|top|bottom)", s)
+			return "", cmdErrf(invalidLayoutSpecError, s)
 		}
 	}
 	ws := m.focusedWorkspace()
@@ -752,7 +754,8 @@ func cmdCycleLayout(m *Model, args []string) (string, error) {
 // validLayoutSpec reports whether s is a valid cycle-layout entry.
 func validLayoutSpec(s string) bool {
 	switch LayoutName(s) {
-	case LayoutMonocle, LayoutSplith, LayoutSplitV, LayoutStacking, LayoutTabbed, LayoutTile:
+	case LayoutMonocle, LayoutSplith, LayoutSplitV, LayoutStacking, LayoutTabbed, LayoutTile,
+		LayoutFibonacci, LayoutColumns, LayoutFloating:
 		return true
 	}
 	_, err := ParseMainLocation(s)
@@ -794,6 +797,7 @@ layout (absolute values apply to every workspace; +/- to the focused one):
   main-location left|right|top|bottom
   gaps <inner> <outer>             pixels between windows / at output edges
   smart-gaps on|off                drop the gaps when only one window is tiled
+  default-layout <layout>          layout for new workspaces (also retargets workspaces on the old default)
 
 appearance:
   border-width <px>
@@ -901,6 +905,23 @@ func cmdSet(m *Model, args []string) (string, error) {
 		}
 		on := vals[0] == "on"
 		m.applyParams(func(p *LayoutParams) { p.SmartGaps = on })
+	case "default-layout":
+		if len(vals) != 1 || !ValidLayout(LayoutName(vals[0])) {
+			return "", cmdErrf("usage: set default-layout splith|splitv|stacking|tabbed|monocle|floating|fibonacci|columns|tile")
+		}
+		newLayout := LayoutName(vals[0])
+		oldLayout := m.defaultLayout()
+		if oldLayout == newLayout {
+			return "", nil
+		}
+		m.DefaultLayout = newLayout
+		for _, ws := range m.Workspaces {
+			if ws.Layout == oldLayout {
+				ws.Layout = newLayout
+			}
+		}
+		m.markChanged()
+		return "", nil
 	case "border-width":
 		if len(vals) != 1 {
 			return "", cmdErrf("usage: set border-width <px>")

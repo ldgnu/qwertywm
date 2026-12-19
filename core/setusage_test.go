@@ -15,6 +15,7 @@ func TestSetUsageListsEveryOption(t *testing.T) {
 	// list cannot silently drift out of date.
 	for _, opt := range []string{
 		"main-ratio", "main-count", "main-location", "gaps", "smart-gaps",
+		"default-layout",
 		"border-width", "border-color-focused", "border-color-unfocused",
 		"border-color-urgent", "smart-borders", "focus-follows-cursor",
 		"xcursor-theme",

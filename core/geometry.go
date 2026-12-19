@@ -91,3 +91,31 @@ func min32(a, b int32) int32 {
 	}
 	return b
 }
+
+// clampRectToArea shifts and shrinks r so it lies entirely within area. It is
+// used for placements that must stay on screen (such as the floating layout)
+// without mutating the window's stored FloatRect.
+func clampRectToArea(r, area Rect) Rect {
+	if area.Empty() || r.Empty() {
+		return r
+	}
+	if r.W > area.W {
+		r.W = area.W
+	}
+	if r.H > area.H {
+		r.H = area.H
+	}
+	if r.X < area.X {
+		r.X = area.X
+	}
+	if r.X+r.W > area.X+area.W {
+		r.X = area.X + area.W - r.W
+	}
+	if r.Y < area.Y {
+		r.Y = area.Y
+	}
+	if r.Y+r.H > area.Y+area.H {
+		r.Y = area.Y + area.H - r.H
+	}
+	return r
+}

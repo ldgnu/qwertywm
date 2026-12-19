@@ -42,6 +42,18 @@ func (m *Model) workspaceLayoutSlots(ws *Workspace) map[WindowID]Rect {
 	area := m.outputAreaForWorkspace(ws.Name)
 	active, skip := m.activeTiledWindows(ws)
 	switch {
+	case ws.Layout == LayoutFloating:
+		for idx, id := range active {
+			w := m.Windows[id]
+			if w == nil {
+				continue
+			}
+			if !w.FloatRect.Empty() {
+				slots[id] = clampRectToArea(w.FloatRect, area)
+			} else {
+				slots[id] = floatingCascadeRect(area, idx)
+			}
+		}
 	case isOverlapLayout(ws.Layout):
 		all := ComputeLayout(LayoutMonocle, area, len(active), ws.Params)
 		for i, id := range active {
@@ -543,7 +555,10 @@ func (m *Model) moveDirectional(ws *Workspace, dir string) bool {
 	if fw.FullscreenOn != 0 {
 		return false
 	}
-	if fw.Floating {
+	if m.isEffectivelyFloating(fw) {
+		if !m.ensureFloatRect(fw) {
+			return false
+		}
 		switch dir {
 		case "left":
 			fw.FloatRect.X -= FloatMoveStep
@@ -776,12 +791,15 @@ func (m *Model) applyLayoutName(ws *Workspace, name LayoutName) bool {
 	if ws == nil || !ValidLayout(name) {
 		return false
 	}
+	wasFloating := ws.Layout == LayoutFloating
 	changed := false
 	if ws.Layout != name {
 		ws.Layout = name
 		changed = true
 	}
-	if name == LayoutSplith || name == LayoutSplitV {
+	// Returning from the floating layout redraws the preserved tree as-is;
+	// do not rewrite a split axis and lose nested split orientation.
+	if !wasFloating && (name == LayoutSplith || name == LayoutSplitV) {
 		axis := axisForLayout(name)
 		var target *Node
 		if ws.FocusContainer != 0 {

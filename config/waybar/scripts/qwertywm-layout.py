@@ -12,8 +12,21 @@ SYMBOLS = {
     "stacking": "><>",
     "tabbed": "[T]",
     "monocle": "[M]",
+    "fibonacci": "[F]",
+    "columns": "[C]",
+    "floating": "[~]",
+    "tile": "[]=",
 }
-ORDER = ("splith", "splitv", "stacking", "tabbed", "monocle")
+ORDER = (
+    "fibonacci",
+    "splith",
+    "splitv",
+    "floating",
+    "columns",
+    "stacking",
+    "tabbed",
+    "monocle",
+)
 DEFAULT_FG = "#ffffff"
 
 
@@ -138,7 +151,7 @@ def cycle_layout():
     if layout in ORDER:
         nxt = ORDER[(ORDER.index(layout) + 1) % len(ORDER)]
     else:
-        nxt = "splith"
+        nxt = "fibonacci"
     try:
         proc = subprocess.run(["qwertywmctl", "layout", nxt])
     except OSError:
