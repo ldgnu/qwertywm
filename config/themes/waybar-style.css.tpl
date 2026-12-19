@@ -89,6 +89,7 @@ window#waybar {
 #custom-vol,
 #custom-kbd,
 #custom-qwertywm-ws,
+#custom-layout,
 #custom-now,
 #clock {
   padding: 0 2px;
@@ -97,6 +98,10 @@ window#waybar {
 
 #custom-qwertywm-ws {
   padding: 0 2px 0 4px;
+}
+
+#custom-layout {
+  padding: 0 5px 0 4px;
 }
 
 #custom-kbbat.critical {

@@ -36,6 +36,15 @@ if ! command -v waybar >/dev/null 2>&1; then
     fallback "waybar no está instalado"
 fi
 
+if command -v qwertywmctl >/dev/null 2>&1 && qwertywmctl get outputs >/dev/null 2>&1; then
+    export SWAYSOCK="$RUNTIME/qwertywm-swayipc.sock"
+    i=0
+    while [ ! -S "$SWAYSOCK" ] && [ "$i" -lt 10 ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+fi
+
 {
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] bar-start: iniciando waybar"
 } >>"$LOG" 2>&1

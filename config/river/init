@@ -29,6 +29,7 @@ qwertywmctl wait-for-socket 10
 printf 'latam\n' > "$HOME/.cache/qwertywm/kbd"
 
 # Waybar (config actual ~/.config/waybar)
+"$HOME/.local/bin/qwertywm-swayipc" >/dev/null 2>&1 &
 "$HOME/.local/bin/bar-start" >/dev/null 2>&1 &
 
 # Bordes del tema + wallpapers

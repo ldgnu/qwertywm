@@ -9,7 +9,8 @@
 
   "modules-left": [
     "custom/logo",
-    "custom/qwertywm-ws",
+    "sway/workspaces",
+    "custom/layout",
     "custom/now"
   ],
   "modules-right": [
@@ -42,14 +43,48 @@
     "on-click-middle": "rolight"
   },
 
-  "custom/qwertywm-ws": {
-    "exec": "python3 $HOME/.config/waybar/scripts/qwertywm-ws.py --stream",
+  "sway/workspaces": {
+    "format": "{icon}",
+    "format-icons": {
+      "1": "@WS_1@",
+      "2": "@WS_2@",
+      "3": "@WS_3@",
+      "4": "@WS_4@",
+      "5": "@WS_5@",
+      "6": "@WS_6@",
+      "7": "@WS_7@",
+      "8": "@WS_8@",
+      "9": "@WS_9@",
+      "10": "@WS_10@",
+      "11": "@WS_11@",
+      "12": "@WS_12@",
+      "13": "@WS_13@",
+      "14": "@WS_14@",
+      "15": "@WS_15@",
+      "16": "@WS_16@",
+      "17": "@WS_17@",
+      "18": "@WS_18@",
+      "19": "@WS_19@",
+      "20": "@WS_20@",
+      "default": "•"
+    },
+    "all-outputs": false,
+    "disable-scroll": false,
+    "on-click": "activate",
+    "on-click-right": "move",
+    "on-click-middle": "activate",
+    "tooltip": false
+  },
+
+  "custom/layout": {
+    "exec": "python3 $HOME/.config/waybar/scripts/qwertywm-layout.py --stream",
     "return-type": "json",
     "escape": false,
     "restart-interval": 2,
     "tooltip": true,
-    "on-scroll-up": "$HOME/.local/bin/qwertywm-ws cycle prev",
-    "on-scroll-down": "$HOME/.local/bin/qwertywm-ws cycle next"
+    "on-click": "$HOME/.config/waybar/scripts/qwertywm-layout.py --cycle",
+    "on-scroll-up": "$HOME/.config/waybar/scripts/qwertywm-layout.py --cycle",
+    "on-scroll-down": "$HOME/.config/waybar/scripts/qwertywm-layout.py --cycle"
   },
 
   "custom/now": {
