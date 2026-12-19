@@ -243,68 +243,132 @@ func arrangeFibonacci(area Rect, count int, p LayoutParams) []Rect {
 	if count == 1 {
 		return []Rect{usable}
 	}
+	if rects, ok := fibonacciDwindle(usable, count, inner); ok {
+		return rects
+	}
+	// Gaps may be too large for the available area. Degrade them first and
+	// retry the dwindle; this preserves the spiral and avoids overlaps in
+	// basically every case where the window count fits at all.
+	if inner != 0 {
+		if rects, ok := fibonacciDwindle(usable, count, 0); ok {
+			return rects
+		}
+	}
+	// Even with zero gaps the halving spiral can run out of whole pixels (for
+	// example many windows in a tiny area). Fall back to a deterministic 2D
+	// grid partition of the usable area.
+	return arrangeFibonacciGrid(usable, count)
+}
+
+// fibonacciDwindle runs the classic alternating-halves spiral with the given
+// inner gap. It reports false as soon as a split would produce a non-positive
+// rectangle, so callers can fall back without emitting partial geometry.
+func fibonacciDwindle(usable Rect, count int, inner int32) ([]Rect, bool) {
+	if count <= 0 {
+		return nil, false
+	}
+	if count == 1 {
+		if usable.W < 1 || usable.H < 1 {
+			return nil, false
+		}
+		return []Rect{usable}, true
+	}
 	rects := make([]Rect, count)
 	r := usable
-	ok := true
 	for i := 0; i < count-1; i++ {
 		if i%2 == 0 {
 			avail := int64(r.W) - int64(inner)
 			if avail < 2 {
-				ok = false
-				break
+				return nil, false
 			}
 			w := int32(avail / 2)
 			rem := int32(avail - int64(w))
 			if w < 1 || rem < 1 || r.H < 1 {
-				ok = false
-				break
+				return nil, false
 			}
 			rects[i] = Rect{X: r.X, Y: r.Y, W: w, H: r.H}
 			r = Rect{X: r.X + w + inner, Y: r.Y, W: rem, H: r.H}
 		} else {
 			avail := int64(r.H) - int64(inner)
 			if avail < 2 {
-				ok = false
-				break
+				return nil, false
 			}
 			h := int32(avail / 2)
 			rem := int32(avail - int64(h))
 			if h < 1 || rem < 1 || r.W < 1 {
-				ok = false
-				break
+				return nil, false
 			}
 			rects[i] = Rect{X: r.X, Y: r.Y, W: r.W, H: h}
 			r = Rect{X: r.X, Y: r.Y + h + inner, W: r.W, H: rem}
 		}
 	}
-	if ok {
-		rects[count-1] = r
-		for i := range rects {
-			if rects[i].W < 1 || rects[i].H < 1 || !usable.ContainsRect(rects[i]) {
-				ok = false
-				break
-			}
+	rects[count-1] = r
+	for i := range rects {
+		if rects[i].W < 1 || rects[i].H < 1 || !usable.ContainsRect(rects[i]) {
+			return nil, false
 		}
 	}
-	if ok {
-		return rects
-	}
-	return arrangeFibonacciFallback(usable, count, inner)
+	return rects, true
 }
 
-// arrangeFibonacciFallback degrades deterministically when fibonacci splits
-// would produce zero/negative geometry (tiny areas or huge gaps). It tiles the
-// usable area evenly along whichever axis can hold every window, falling back
-// to splitEven's 1px slots when neither axis can.
-func arrangeFibonacciFallback(usable Rect, count int, inner int32) []Rect {
-	gaps := int64(inner) * int64(count-1)
-	if int64(usable.W) >= int64(count)+gaps {
-		return splitEven(usable, count, axisX, inner)
+// arrangeFibonacciGrid is the last-resort deterministic partition when the
+// dwindle spiral cannot produce whole-pixel halves. Whenever the usable area
+// has at least count pixels it partitions the whole area into non-overlapping
+// positive cells arranged in a grid (cols <= W, rows <= H). If the area truly
+// has fewer pixels than windows, it degrades to deterministic 1x1 cells that
+// may repeat (unavoidable), never producing negative or out-of-area rects.
+func arrangeFibonacciGrid(usable Rect, count int) []Rect {
+	if count <= 0 {
+		return nil
 	}
-	if int64(usable.H) >= int64(count)+gaps {
-		return splitEven(usable, count, axisY, inner)
+	rects := make([]Rect, count)
+	w := int64(usable.W)
+	h := int64(usable.H)
+	if w <= 0 || h <= 0 {
+		// Degenerate area: all rects collapse deterministically to 1x1 at its
+		// origin (the area itself has no positive pixels to contain).
+		for i := range rects {
+			rects[i] = Rect{X: usable.X, Y: usable.Y, W: 1, H: 1}
+		}
+		return rects
 	}
-	return splitEven(usable, count, axisX, inner)
+	if w*h < int64(count) {
+		// Fewer pixels than windows: cycles through the available 1x1 grid
+		// deterministically; repeats are unavoidable but coordinates remain
+		// inside the usable area.
+		for i := range rects {
+			xi := int64(i) % w
+			yi := (int64(i) / w) % h
+			rects[i] = Rect{X: usable.X + int32(xi), Y: usable.Y + int32(yi), W: 1, H: 1}
+		}
+		return rects
+	}
+	cols := int64(count)
+	if cols > w {
+		cols = w
+	}
+	rows := (int64(count) + cols - 1) / cols
+	idx := 0
+	for row := int64(0); row < rows && idx < count; row++ {
+		y0 := int64(usable.Y) + row*h/rows
+		y1 := int64(usable.Y) + (row+1)*h/rows
+		cells := cols
+		if remaining := int64(count) - int64(idx); remaining < cells {
+			cells = remaining
+		}
+		for col := int64(0); col < cells && idx < count; col++ {
+			x0 := int64(usable.X) + col*w/cells
+			x1 := int64(usable.X) + (col+1)*w/cells
+			rects[idx] = Rect{
+				X: int32(x0),
+				Y: int32(y0),
+				W: int32(x1 - x0),
+				H: int32(y1 - y0),
+			}
+			idx++
+		}
+	}
+	return rects
 }
 
 // arrangeColumns divides the output into N equal columns.
@@ -388,27 +452,45 @@ func applyOuterGap(area Rect, gap int32) Rect {
 func splitMain(usable Rect, loc MainLocation, ratio float64, gap int32) (main, stack Rect) {
 	switch loc {
 	case MainTop, MainBottom:
-		mainH := proportion(usable.H, gap, ratio)
-		stackH := usable.H - mainH - gap
+		g := clampSplitGap(usable.H, gap)
+		mainH := proportion(usable.H, g, ratio)
+		stackH := usable.H - mainH - g
 		if loc == MainTop {
 			main = Rect{X: usable.X, Y: usable.Y, W: usable.W, H: mainH}
-			stack = Rect{X: usable.X, Y: usable.Y + mainH + gap, W: usable.W, H: stackH}
+			stack = Rect{X: usable.X, Y: usable.Y + mainH + g, W: usable.W, H: stackH}
 		} else {
 			stack = Rect{X: usable.X, Y: usable.Y, W: usable.W, H: stackH}
-			main = Rect{X: usable.X, Y: usable.Y + stackH + gap, W: usable.W, H: mainH}
+			main = Rect{X: usable.X, Y: usable.Y + stackH + g, W: usable.W, H: mainH}
 		}
 	default: // left, right
-		mainW := proportion(usable.W, gap, ratio)
-		stackW := usable.W - mainW - gap
+		g := clampSplitGap(usable.W, gap)
+		mainW := proportion(usable.W, g, ratio)
+		stackW := usable.W - mainW - g
 		if loc == MainLeft {
 			main = Rect{X: usable.X, Y: usable.Y, W: mainW, H: usable.H}
-			stack = Rect{X: usable.X + mainW + gap, Y: usable.Y, W: stackW, H: usable.H}
+			stack = Rect{X: usable.X + mainW + g, Y: usable.Y, W: stackW, H: usable.H}
 		} else {
 			stack = Rect{X: usable.X, Y: usable.Y, W: stackW, H: usable.H}
-			main = Rect{X: usable.X + stackW + gap, Y: usable.Y, W: mainW, H: usable.H}
+			main = Rect{X: usable.X + stackW + g, Y: usable.Y, W: mainW, H: usable.H}
 		}
 	}
 	return main, stack
+}
+
+// clampSplitGap keeps room for at least one pixel on each side of the split
+// so oversized configured gaps degrade instead of producing negative rects.
+func clampSplitGap(span, gap int32) int32 {
+	if gap <= 0 || span <= 1 {
+		return 0
+	}
+	maxGap := span - 2
+	if maxGap < 0 {
+		maxGap = 0
+	}
+	if gap > maxGap {
+		return maxGap
+	}
+	return gap
 }
 
 // proportion returns the size of the main area given the total size, the gap
@@ -441,48 +523,50 @@ func splitEven(area Rect, n int, along axis, gap int32) []Rect {
 		return []Rect{area}
 	}
 	rects := make([]Rect, n)
-	totalGap := gap * int32(n-1)
+	totalGap := int64(gap) * int64(n-1)
 	switch along {
 	case axisY:
-		avail := area.H - totalGap
-		if avail < int32(n) {
+		avail := int64(area.H) - totalGap
+		if avail < int64(n) {
 			// Not enough room to give every window a pixel; degrade to
 			// overlapping 1-px-tall slots rather than producing zero or
 			// negative heights.
 			for i := range rects {
-				rects[i] = Rect{X: area.X, Y: area.Y + int32(i)%max32(area.H, 1), W: area.W, H: 1}
+				y := area.Y + int32(int64(i)%int64(max32(area.H, 1)))
+				rects[i] = Rect{X: area.X, Y: y, W: area.W, H: 1}
 			}
 			return rects
 		}
-		each := avail / int32(n)
-		rem := avail % int32(n)
-		y := area.Y
+		each := avail / int64(n)
+		rem := avail % int64(n)
+		y := int64(area.Y)
 		for i := range rects {
 			h := each
-			if int32(i) < rem {
+			if int64(i) < rem {
 				h++
 			}
-			rects[i] = Rect{X: area.X, Y: y, W: area.W, H: h}
-			y += h + gap
+			rects[i] = Rect{X: area.X, Y: int32(y), W: area.W, H: int32(h)}
+			y += h + int64(gap)
 		}
 	case axisX:
-		avail := area.W - totalGap
-		if avail < int32(n) {
+		avail := int64(area.W) - totalGap
+		if avail < int64(n) {
 			for i := range rects {
-				rects[i] = Rect{X: area.X + int32(i)%max32(area.W, 1), Y: area.Y, W: 1, H: area.H}
+				x := area.X + int32(int64(i)%int64(max32(area.W, 1)))
+				rects[i] = Rect{X: x, Y: area.Y, W: 1, H: area.H}
 			}
 			return rects
 		}
-		each := avail / int32(n)
-		rem := avail % int32(n)
-		x := area.X
+		each := avail / int64(n)
+		rem := avail % int64(n)
+		x := int64(area.X)
 		for i := range rects {
 			w := each
-			if int32(i) < rem {
+			if int64(i) < rem {
 				w++
 			}
-			rects[i] = Rect{X: x, Y: area.Y, W: w, H: area.H}
-			x += w + gap
+			rects[i] = Rect{X: int32(x), Y: area.Y, W: int32(w), H: area.H}
+			x += w + int64(gap)
 		}
 	}
 	return rects

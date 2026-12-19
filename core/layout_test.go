@@ -297,6 +297,195 @@ func TestFibonacciDegenerateGeometry(t *testing.T) {
 			t.Errorf("degenerate fibonacci non-deterministic at %d: %v vs %v", i, got[i], again[i])
 		}
 	}
+	// With zero gaps the same area still tiles exactly.
+	p0 := params()
+	got = ComputeLayout(LayoutFibonacci, area, 10, p0)
+	checkTiledGeometry(t, "fibonacci-zero-gap", area, got, true)
+}
+
+func TestFibonacciFallbackNoOverlap(t *testing.T) {
+	// Inner gap larger than half the width: dwindle with gaps cannot split,
+	// but the zero-gap dwindle must produce a full non-overlapping spiral.
+	t.Run("dwindle_degrades_gaps", func(t *testing.T) {
+		area := Rect{X: 0, Y: 0, W: 4, H: 30}
+		got := ComputeLayout(LayoutFibonacci, area, 5, params(func(p *LayoutParams) {
+			p.InnerGap = 20
+		}))
+		want := []Rect{
+			{0, 0, 2, 30},
+			{2, 0, 2, 15},
+			{2, 15, 1, 15},
+			{3, 15, 1, 7},
+			{3, 22, 1, 8},
+		}
+		if len(got) != len(want) {
+			t.Fatalf("got %d rects, want %d", len(got), len(want))
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Errorf("rect[%d] = %v, want %v", i, got[i], want[i])
+			}
+		}
+		checkTiledGeometry(t, "fibonacci/w4h30", area, got, true)
+	})
+
+	// Zero-gap dwindle also runs out of whole pixels on a 5x5 area with 10
+	// windows; the 2D grid fallback must still cover 25px without overlaps.
+	t.Run("grid_fallback", func(t *testing.T) {
+		area := Rect{X: 0, Y: 0, W: 5, H: 5}
+		got := ComputeLayout(LayoutFibonacci, area, 10, params())
+		if len(got) != 10 {
+			t.Fatalf("got %d rects, want 10", len(got))
+		}
+		checkTiledGeometry(t, "fibonacci/w5h5n10", area, got, true)
+		again := ComputeLayout(LayoutFibonacci, area, 10, params())
+		for i := range got {
+			if got[i] != again[i] {
+				t.Errorf("grid fallback non-deterministic at %d: %v vs %v", i, got[i], again[i])
+			}
+		}
+	})
+
+	// Gaps larger than both dimensions degrade to the zero-gap dwindle.
+	t.Run("small_area_large_gaps", func(t *testing.T) {
+		area := Rect{X: 0, Y: 0, W: 20, H: 10}
+		got := ComputeLayout(LayoutFibonacci, area, 4, params(func(p *LayoutParams) {
+			p.InnerGap = 12
+		}))
+		checkTiledGeometry(t, "fibonacci/w20h10", area, got, true)
+	})
+}
+
+func TestFibonacciInsufficientPixels(t *testing.T) {
+	// Fewer pixels than windows: cannot place non-overlapping positive rects,
+	// but must degrade deterministically inside the area without panics,
+	// negative coordinates or out-of-area geometry.
+	cases := []struct {
+		name  string
+		area  Rect
+		count int
+	}{
+		{"1x1_n2", Rect{X: 0, Y: 0, W: 1, H: 1}, 2},
+		{"3x1_n4", Rect{X: 0, Y: 0, W: 3, H: 1}, 4},
+		{"2x2_n5", Rect{X: 10, Y: 20, W: 2, H: 2}, 5},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ComputeLayout(LayoutFibonacci, tc.area, tc.count, params())
+			if len(got) != tc.count {
+				t.Fatalf("got %d rects, want %d", len(got), tc.count)
+			}
+			for i, r := range got {
+				if r.W < 1 || r.H < 1 {
+					t.Errorf("rect[%d] = %v has non-positive size", i, r)
+				}
+				if !tc.area.ContainsRect(r) {
+					t.Errorf("rect[%d] = %v escapes area %v", i, r, tc.area)
+				}
+				if r.X < tc.area.X || r.Y < tc.area.Y {
+					t.Errorf("rect[%d] = %v has negative/out-of-origin coords", i, r)
+				}
+			}
+			again := ComputeLayout(LayoutFibonacci, tc.area, tc.count, params())
+			for i := range got {
+				if got[i] != again[i] {
+					t.Errorf("non-deterministic at %d: %v vs %v", i, got[i], again[i])
+				}
+			}
+		})
+	}
+}
+
+func TestSplitEvenHugeGapNoOverflow(t *testing.T) {
+	area := Rect{X: 0, Y: 0, W: 1000, H: 600}
+	const hugeGap int32 = 1_000_000_000
+	for _, ax := range []axis{axisX, axisY} {
+		got := splitEven(area, 4, ax, hugeGap)
+		if len(got) != 4 {
+			t.Fatalf("axis %d: got %d rects, want 4", ax, len(got))
+		}
+		checkTiledGeometry(t, fmt.Sprintf("splitEven/huge/axis%d", ax), area, got, false)
+	}
+	// The columns layout routes straight through splitEven with the raw gap.
+	got := ComputeLayout(LayoutColumns, area, 4, params(func(p *LayoutParams) {
+		p.InnerGap = hugeGap
+	}))
+	checkTiledGeometry(t, "columns/huge-gap", area, got, false)
+	// Fibonacci degrades the gap to zero and still returns a clean spiral.
+	got = ComputeLayout(LayoutFibonacci, area, 4, params(func(p *LayoutParams) {
+		p.InnerGap = hugeGap
+	}))
+	checkTiledGeometry(t, "fibonacci/huge-gap", area, got, true)
+	// The master/stack tile layout must also keep its split inside the area
+	// when the inner gap exceeds the output.
+	for _, loc := range []MainLocation{MainLeft, MainRight, MainTop, MainBottom} {
+		got = ComputeLayout(LayoutTile, area, 4, params(func(p *LayoutParams) {
+			p.InnerGap = hugeGap
+			p.MainLocation = loc
+		}))
+		for i, r := range got {
+			if r.W < 1 || r.H < 1 || !area.ContainsRect(r) {
+				t.Errorf("tile/%s huge gap rect[%d] = %v invalid", loc, i, r)
+			}
+		}
+	}
+}
+
+func TestFibonacciWeirdSizeInvariants(t *testing.T) {
+	areas := []Rect{
+		{0, 0, 1, 1},
+		{0, 0, 2, 2},
+		{0, 0, 3, 1},
+		{0, 0, 1, 5},
+		{0, 0, 4, 30},
+		{0, 0, 5, 5},
+		{0, 0, 20, 10},
+		{0, 0, 30, 30},
+	}
+	for _, area := range areas {
+		for count := 1; count <= 12; count++ {
+			for _, inner := range []int32{0, 1, 5, 20} {
+				for _, outer := range []int32{0, 1, 5, 20} {
+					p := LayoutParams{InnerGap: inner, OuterGap: outer}
+					name := fmt.Sprintf("%v/n=%d/inner=%d/outer=%d", area, count, inner, outer)
+					got := ComputeLayout(LayoutFibonacci, area, count, p)
+					if len(got) != count {
+						t.Fatalf("%s: got %d rects, want %d", name, len(got), count)
+					}
+					usable := applyOuterGap(area, outer)
+					fits := int64(usable.W)*int64(usable.H) >= int64(count)
+					var covered int64
+					for i, r := range got {
+						if r.W < 1 || r.H < 1 {
+							t.Errorf("%s: rect[%d] = %v non-positive", name, i, r)
+						}
+						if !usable.ContainsRect(r) {
+							t.Errorf("%s: rect[%d] = %v escapes usable %v", name, i, r, usable)
+						}
+						covered += int64(r.W) * int64(r.H)
+					}
+					if fits {
+						for i := range got {
+							for j := i + 1; j < len(got); j++ {
+								if got[i].Overlaps(got[j]) {
+									t.Errorf("%s: rect[%d]=%v overlaps rect[%d]=%v", name, i, got[i], j, got[j])
+								}
+							}
+						}
+						if inner == 0 && covered != int64(usable.W)*int64(usable.H) {
+							t.Errorf("%s: covered %d px, want %d", name, covered, int64(usable.W)*int64(usable.H))
+						}
+					}
+					again := ComputeLayout(LayoutFibonacci, area, count, p)
+					for i := range got {
+						if got[i] != again[i] {
+							t.Errorf("%s: non-deterministic at %d: %v vs %v", name, i, got[i], again[i])
+						}
+					}
+				}
+			}
+		}
+	}
 }
 
 func TestMonocle(t *testing.T) {
