@@ -142,6 +142,10 @@ func cmdResize(m *Model, args []string) (string, error) {
 	if ws == nil || isOverlapLayout(ws.Layout) {
 		return "", nil
 	}
+	if ws.Layout == LayoutScroll {
+		m.resizeScrollColumn(ws, mode, dim, amount, unit)
+		return "", nil
+	}
 	m.resizeTiled(ws, w, mode, dim, amount, unit)
 	return "", nil
 }

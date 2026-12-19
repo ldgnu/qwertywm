@@ -25,6 +25,7 @@ const (
 	LayoutTabbed    LayoutName = "tabbed"
 	LayoutFibonacci LayoutName = "fibonacci"
 	LayoutColumns   LayoutName = "columns"
+	LayoutScroll    LayoutName = "scroll"
 	LayoutFloating  LayoutName = "floating"
 )
 
@@ -115,6 +116,12 @@ func ComputeLayout(layout LayoutName, area Rect, count int, p LayoutParams) []Re
 		return arrangeFibonacci(area, count, p)
 	case LayoutColumns:
 		return arrangeColumns(area, count, p)
+	case LayoutScroll:
+		// ComputeLayout has no workspace state, so the scroll layout is
+		// computed from offset 0 here; Arrange and the focus commands pass
+		// the persisted Workspace.ScrollOffset instead.
+		rects, _ := arrangeScroll(area, count, p, 0, -1)
+		return rects
 	default:
 		return arrangeTile(area, count, p)
 	}
@@ -125,7 +132,7 @@ func ValidLayout(name LayoutName) bool {
 	switch name {
 	case LayoutSplith, LayoutSplitV, LayoutStacking,
 		LayoutTile, LayoutMonocle, LayoutTabbed, LayoutFibonacci, LayoutColumns,
-		LayoutFloating:
+		LayoutScroll, LayoutFloating:
 		return true
 	}
 	return false

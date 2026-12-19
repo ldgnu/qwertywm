@@ -191,6 +191,9 @@ var commandPool = [][]string{
 	{"layout", "splith"}, {"layout", "splitv"}, {"layout", "stacking"},
 	{"layout", "tabbed"}, {"layout", "monocle"}, {"layout", "tile"},
 	{"layout", "fibonacci"}, {"layout", "columns"}, {"layout", "floating"},
+	{"layout", "scroll"},
+	{"scroll", "center"}, {"scroll", "focus"}, {"scroll", "reset"},
+	{"scroll", "offset", "120"}, {"scroll", "left"}, {"scroll", "right"},
 	{"layout", "toggle", "split"},
 	{"layout", "toggle", "stacking", "tabbed", "splith", "splitv"},
 	{"view", "1"}, {"view", "2"}, {"view", "3"}, {"view", "9"}, {"view", "scratch"},
@@ -202,6 +205,7 @@ var commandPool = [][]string{
 	{"set-layout", "splith"}, {"set-layout", "splitv"}, {"set-layout", "stacking"},
 	{"set-layout", "tabbed"}, {"set-layout", "monocle"}, {"set-layout", "tile"},
 	{"set-layout", "fibonacci"}, {"set-layout", "columns"}, {"set-layout", "floating"},
+	{"set-layout", "scroll"},
 	{"cycle-layout", "monocle,splith,splitv,left,top"},
 	{"set", "default-layout", "splith"}, {"set", "default-layout", "fibonacci"},
 	{"set", "main-ratio", "+0.05"}, {"set", "main-ratio", "-0.05"},
@@ -507,7 +511,34 @@ func checkInvariants(m *Model) error {
 		// layouts). Keep the strict checks for the tree/tile/overlap layouts;
 		// the floating layout must stay inside the output but intentionally
 		// overlaps.
-		legacyGeometry := ws.Layout == LayoutColumns
+		legacyGeometry := ws.Layout == LayoutColumns || ws.Layout == LayoutScroll
+		if ws.Layout == LayoutScroll {
+			// Scroll columns live on a horizontal strip that can extend
+			// past the output edges (that is the point of the viewport),
+			// so containment is not required; columns must still never
+			// overlap, and the focused tiled column must be fully visible
+			// inside the usable area.
+			for i := 0; i < len(active); i++ {
+				pi := arr.Placements[active[i]]
+				for j := i + 1; j < len(active); j++ {
+					pj := arr.Placements[active[j]]
+					if pi.Rect.Overlaps(pj.Rect) {
+						return fmt.Errorf("scroll layout windows %d (%v) and %d (%v) overlap on output %s",
+							active[i], pi.Rect, active[j], pj.Rect, out.Name)
+					}
+				}
+			}
+			if ws.Focus != 0 {
+				fw := m.Windows[ws.Focus]
+				if fw != nil && !fw.Floating && fw.FullscreenOn == 0 && fw.Workspace == ws.Name {
+					pf := arr.Placements[ws.Focus]
+					if !out.Usable().ContainsRect(pf.Rect) {
+						return fmt.Errorf("scroll layout focused window %d rect %v is not fully visible in usable area %v",
+							ws.Focus, pf.Rect, out.Usable())
+					}
+				}
+			}
+		}
 		if !legacyGeometry {
 			for _, id := range active {
 				pi := arr.Placements[id]

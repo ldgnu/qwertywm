@@ -69,6 +69,7 @@ type WorkspaceSnapshot struct {
 	Visible          bool          `json:"visible"`
 	Layout           LayoutName    `json:"layout"`
 	Params           LayoutParams  `json:"params"`
+	ScrollOffset     int32         `json:"scroll_offset,omitempty"`
 	Windows          []WindowID    `json:"windows"`
 	Focus            int           `json:"focus"`
 	FocusedWindow    WindowID      `json:"focused_window,omitempty"`
@@ -197,6 +198,7 @@ func (m *Model) Snapshot() Snapshot {
 			Name:             name,
 			Layout:           ws.Layout,
 			Params:           ws.Params,
+			ScrollOffset:     ws.ScrollOffset,
 			Windows:          ws.AllWindows(),
 			Focus:            ws.FocusedIndex(),
 			FocusedWindow:    ws.Focus,

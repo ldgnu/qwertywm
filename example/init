@@ -48,7 +48,7 @@ weirctl set main-location left               # left|right|top|bottom
 # Default layout for new workspaces. Changing it also retargets existing
 # workspaces that still use the previous default; workspaces with an
 # explicit layout are left alone.
-weirctl set default-layout splith            # splith|splitv|stacking|tabbed|monocle|floating|fibonacci|columns|tile
+weirctl set default-layout splith            # splith|splitv|stacking|tabbed|monocle|floating|fibonacci|columns|scroll|tile
 
 # Workspaces: "independent" (xmonad/dwm: each output views any workspace)
 # or "locked" (gnome-style: switching desktops retargets every output).
@@ -116,7 +116,7 @@ weirctl bind $mod+period        set main-count -1
 weirctl bind $mod+space         cycle-layout monocle,left,top
 weirctl bind $mod+Shift+space   set-layout tile
 # Sway-style split tree layouts:
-# weirctl layout splith|splitv|stacking|tabbed|monocle|floating|fibonacci|columns|tile
+# weirctl layout splith|splitv|stacking|tabbed|monocle|floating|fibonacci|columns|scroll|tile
 # weirctl split h|v
 # weirctl toggle-split
 # weirctl layout toggle split
@@ -125,6 +125,21 @@ weirctl bind $mod+Shift+space   set-layout tile
 # weirctl bind $mod+s          layout stacking
 # weirctl bind $mod+t          layout tabbed
 # weirctl bind $mod+b          split v
+
+# Scroll layout (niri-style): every tiled window is a column of
+# main-ratio width laid out horizontally; the viewport scrolls so the
+# focused column stays visible. focus left/right moves between columns and
+# reveals the focused one; scroll center centers it, scroll reset returns to
+# the first column, scroll offset <px> sets the viewport explicitly, and
+# resize left|right <amount> changes the column width (main-ratio).
+# weirctl layout scroll
+# weirctl scroll center
+# weirctl scroll focus
+# weirctl scroll reset
+# weirctl scroll offset 0
+# weirctl scroll left|right
+# weirctl bind $mod+Alt+Space  scroll center
+# weirctl bind $mod+Alt+r      scroll reset
 
 # Floating windows. move/snap/resize float a tiled window in place first.
 weirctl bind $mod+t             toggle-float

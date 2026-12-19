@@ -69,11 +69,12 @@ func init() {
 		{"focus-output", "focus-output next|prev|left|right|up|down|<name>", "focus another output", "outputs", cmdFocusOutput},
 		{"send-to-output", "send-to-output next|prev|left|right|up|down|<name>", "move the focused window to another output", "outputs", cmdSendToOutput},
 
-		{"layout", "layout splith|splitv|stacking|tabbed|monocle|floating|fibonacci|columns|tile | layout toggle split | layout toggle <layout> <layout>...", "set the workspace/container layout or toggle between layouts", "layout", cmdLayout},
+		{"layout", "layout splith|splitv|stacking|tabbed|monocle|floating|fibonacci|columns|scroll|tile | layout toggle split | layout toggle <layout> <layout>...", "set the workspace/container layout or toggle between layouts", "layout", cmdLayout},
+		{"scroll", "scroll center|focus|reset|offset <px>|left|right", "scroll layout: center or reveal the focused column, reset the viewport, set the pixel offset, or move focus between columns", "layout", cmdScroll},
 		{"split", "split h|v|horizontal|vertical|splith|splitv", "set the next split orientation for the focused node", "layout", cmdSplit},
 		{"toggle-split", "toggle-split", "toggle the split axis of the focused container (or workspace layout)", "layout", cmdToggleSplit},
 		{"set-layout", "set-layout <layout>", "alias of layout <layout>", "layout", cmdSetLayout},
-		{"cycle-layout", "cycle-layout <l>[,<l>...]", "cycle through layouts (splith|splitv|stacking|tabbed|monocle|floating|fibonacci|columns|tile|left|right|top|bottom)", "layout", cmdCycleLayout},
+		{"cycle-layout", "cycle-layout <l>[,<l>...]", "cycle through layouts (splith|splitv|stacking|tabbed|monocle|floating|fibonacci|columns|scroll|tile|left|right|top|bottom)", "layout", cmdCycleLayout},
 
 		{"set", "set <option> <value...>", "set a layout, appearance, or behavior option (run \"set\" alone to list them)", "settings", cmdSet},
 
@@ -161,11 +162,18 @@ func cmdFocus(m *Model, args []string) (string, error) {
 		}
 		m.setFocus(ws, all[target])
 	case "left", "right", "up", "down":
+		if ws.Layout == LayoutScroll && (args[0] == "left" || args[0] == "right") {
+			m.scrollFocus(ws, args[0])
+			return "", nil
+		}
 		m.focusDirectional(ws, args[0])
 	case "parent":
 		m.focusParent(ws)
 	case "mode_toggle":
 		m.focusModeToggle(ws)
+	}
+	if ws.Layout == LayoutScroll {
+		m.scrollRevealFocus(ws)
 	}
 	return "", nil
 }
@@ -607,9 +615,9 @@ func (m *Model) outputInDirection(dir string) OutputID {
 // Layout options
 // ---------------------------------------------------------------------------
 
-const layoutUsage = "usage: layout splith|splitv|stacking|tabbed|monocle|floating|fibonacci|columns|tile | layout toggle split | layout toggle <layout> <layout>..."
+const layoutUsage = "usage: layout splith|splitv|stacking|tabbed|monocle|floating|fibonacci|columns|scroll|tile | layout toggle split | layout toggle <layout> <layout>..."
 
-const invalidLayoutSpecError = "invalid layout %q (want monocle|splith|splitv|stacking|tabbed|floating|fibonacci|columns|tile|left|right|top|bottom)"
+const invalidLayoutSpecError = "invalid layout %q (want monocle|splith|splitv|stacking|tabbed|floating|fibonacci|columns|scroll|tile|left|right|top|bottom)"
 
 func cmdLayout(m *Model, args []string) (string, error) {
 	if len(args) == 0 {
@@ -755,7 +763,7 @@ func cmdCycleLayout(m *Model, args []string) (string, error) {
 func validLayoutSpec(s string) bool {
 	switch LayoutName(s) {
 	case LayoutMonocle, LayoutSplith, LayoutSplitV, LayoutStacking, LayoutTabbed, LayoutTile,
-		LayoutFibonacci, LayoutColumns, LayoutFloating:
+		LayoutFibonacci, LayoutColumns, LayoutScroll, LayoutFloating:
 		return true
 	}
 	_, err := ParseMainLocation(s)

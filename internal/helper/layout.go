@@ -19,6 +19,7 @@ var LayoutSymbols = map[string]string{
 	"monocle":   "[M]",
 	"fibonacci": "[F]",
 	"columns":   "[C]",
+	"scroll":    "[S]",
 	"floating":  "[~]",
 	"tile":      "[]=",
 }
@@ -30,6 +31,7 @@ var LayoutCycleOrder = []string{
 	"splitv",
 	"floating",
 	"columns",
+	"scroll",
 	"stacking",
 	"tabbed",
 	"monocle",

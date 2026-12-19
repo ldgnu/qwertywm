@@ -86,6 +86,10 @@ type Workspace struct {
 	FocusContainer NodeID
 	Layout         LayoutName
 	Params         LayoutParams
+	// ScrollOffset is the horizontal viewport offset (pixels) of the scroll
+	// layout: the distance between the left edge of the usable area and the
+	// left edge of the first column. Zero for the other layouts.
+	ScrollOffset int32
 }
 
 // TiledLeaves returns the tiled window IDs in tree pre-order.
