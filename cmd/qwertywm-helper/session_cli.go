@@ -63,14 +63,8 @@ func runSession(args []string) int {
 		}
 		return 0
 	case "restore":
-		return runSessionRestore(args[1:])
+		return helper.RunSessionRestore(args[1:])
 	default:
 		return sessionUsage()
 	}
-}
-
-// runSessionRestore is completed in phase 4; kept separate so the CLI
-// parsing lives here.
-func runSessionRestore(args []string) int {
-	return helper.RunSessionRestoreCLI(args)
 }
