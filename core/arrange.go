@@ -145,6 +145,20 @@ func (m *Model) Arrange() Arrangement {
 						rects[id] = all[i]
 					}
 				}
+			case ws.Layout == LayoutScroll:
+				focusIdx := -1
+				for i, id := range activeTiled {
+					if id == focusedID {
+						focusIdx = i
+						break
+					}
+				}
+				all, _ := arrangeScroll(usable, len(activeTiled), ws.Params, ws.ScrollOffset, focusIdx)
+				for i, id := range activeTiled {
+					if i < len(all) {
+						rects[id] = all[i]
+					}
+				}
 			default:
 				// Layouts driven by the tiling tree (splith/splitv and any
 				// unknown/new layout default to the tree).

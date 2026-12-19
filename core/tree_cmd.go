@@ -68,6 +68,14 @@ func (m *Model) workspaceLayoutSlots(ws *Workspace) map[WindowID]Rect {
 				slots[id] = all[i]
 			}
 		}
+	case ws.Layout == LayoutScroll:
+		focusIdx := indexOf(active, ws.Focus)
+		all, _ := arrangeScroll(area, len(active), ws.Params, ws.ScrollOffset, focusIdx)
+		for i, id := range active {
+			if i < len(all) {
+				slots[id] = all[i]
+			}
+		}
 	default:
 		slots = ComputeTreeLayout(ws.Root, area, ws.Params, skip)
 	}
