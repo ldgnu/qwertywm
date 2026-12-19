@@ -65,6 +65,9 @@ qwertywmctl bind $mod+Shift+u spawn makoctl mode -t do-not-disturb
 qwertywmctl bind $mod+Shift+t spawn $bin/theme-cycle
 
 # ── Sesión ──
+# Restauración de sesión (issue #12): guarda/restaura ventanas y layouts.
+# Para desactivar sin tocar este archivo: touch ~/.config/qwertywm/NO_RESTORE
+qwertywmctl set session-restore on
 qwertywmctl bind $mod+Escape spawn $bin/sway-power
 qwertywmctl bind $mod+Ctrl+Escape spawn swaylock -f -c 000000
 qwertywmctl bind $mod+Shift+Escape spawn $bin/sway-awake toggle

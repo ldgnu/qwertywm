@@ -28,21 +28,28 @@ qwertywmctl wait-for-socket 10
 . "$HOME/.config/qwertywm/config"
 printf 'latam\n' > "$HOME/.cache/qwertywm/kbd"
 
+# Workspaces iniciales (default si no hay sesión guardada): 1 en el primario
+# y 11 en el secundario, antes de restore para no pisar los restaurados.
+"$HOME/.local/bin/qwertywm-ws" view 1
+"$HOME/.local/bin/qwertywm-ws" view 11
+"$HOME/.local/bin/qwertywm-ws" view 1
+
+# Restaurar sesión: acotado a <=3s, en primer plano, antes de barra/fondos.
+if [ -z "$QWERTYWM_NO_RESTORE" ] && [ ! -e "$HOME/.config/qwertywm/NO_RESTORE" ]; then
+    qwertywm-helper session restore --timeout 3 >/dev/null 2>&1
+fi
+
 # Helper único (subscribe compartido, swayipc, hotplug, layout, ws, monitors)
+# Arranca después de restore para no persistir estado parcial.
 qwertywm-helper daemon >/dev/null 2>&1 &
 
 # Waybar (config actual ~/.config/waybar)
 "$HOME/.local/bin/bar-start" >/dev/null 2>&1 &
 
-# Bordes del tema + wallpapers
+# Bordes del tema + wallpapers (recién cuando restore terminó o expiró)
 "$HOME/.local/bin/theme-borders" --go >/dev/null 2>&1 &
 sleep 0.6
 "$HOME/.local/bin/wallpaper-rotate" restore >/dev/null 2>&1 &
-
-# Workspaces iniciales: 1 en el primario y 11 en el secundario
-"$HOME/.local/bin/qwertywm-ws" view 1
-"$HOME/.local/bin/qwertywm-ws" view 11
-"$HOME/.local/bin/qwertywm-ws" view 1
 
 # Foco de output al mover el mouse a un monitor vacío (cliente layer-shell)
 "$HOME/.local/bin/qwertywm-pointer-focus" >/dev/null 2>&1 &
