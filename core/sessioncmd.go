@@ -125,6 +125,7 @@ type restoreWindowOpts struct {
 	hasWorkspace bool
 	workspace    string
 	floatMode    int // 0 keep, 1 floating, 2 tiled
+	hasRect      bool
 	rect         Rect
 	hasFullscr   bool
 	fullscreen   bool
@@ -155,24 +156,34 @@ func cmdRestoreWindow(m *Model, args []string) (string, error) {
 			opts.workspace = args[i+1]
 			i++
 		case "floating":
-			if i+4 >= len(args) {
-				return "", cmdErrf(restoreWindowUsage)
-			}
-			vals := make([]int64, 4)
-			for j := 0; j < 4; j++ {
-				v, perr := strconv.ParseInt(args[i+1+j], 10, 32)
-				if perr != nil {
-					return "", cmdErrf("invalid floating rect %q", args[i+1+j])
+			// "floating" alone means float with the default/centered rect;
+			// the four-number form sets an explicit rect.
+			if i+1 < len(args) {
+				if _, perr := strconv.ParseInt(args[i+1], 10, 32); perr == nil {
+					if i+4 >= len(args) {
+						return "", cmdErrf(restoreWindowUsage)
+					}
+					vals := make([]int64, 4)
+					for j := 0; j < 4; j++ {
+						v, verr := strconv.ParseInt(args[i+1+j], 10, 32)
+						if verr != nil {
+							return "", cmdErrf("invalid floating rect %q", args[i+1+j])
+						}
+						vals[j] = v
+					}
+					i += 4
+					r, rerr := validateRestoreRect(int32(vals[0]), int32(vals[1]), int32(vals[2]), int32(vals[3]))
+					if rerr != nil {
+						return "", rerr
+					}
+					opts.floatMode = 1
+					opts.hasRect = true
+					opts.rect = r
+					break
 				}
-				vals[j] = v
-			}
-			i += 4
-			r, rerr := validateRestoreRect(int32(vals[0]), int32(vals[1]), int32(vals[2]), int32(vals[3]))
-			if rerr != nil {
-				return "", rerr
 			}
 			opts.floatMode = 1
-			opts.rect = r
+			opts.hasRect = false
 		case "tiled":
 			opts.floatMode = 2
 		case "fullscreen":
@@ -190,15 +201,31 @@ func cmdRestoreWindow(m *Model, args []string) (string, error) {
 	}
 
 	// 1. Workspace assignment first (affects output/rect clamping).
-	if opts.hasWorkspace && w.Workspace != opts.workspace {
-		m.MoveWindowToWorkspace(w, opts.workspace)
+	if opts.hasWorkspace {
+		target := opts.workspace
+		if m.Mode == ModeLocked && !strings.Contains(target, "@") {
+			outID := m.FocusedOutput
+			if _, ok := m.Outputs[outID]; !ok && len(m.outputOrder) > 0 {
+				outID = m.outputOrder[0]
+			}
+			if outID != 0 {
+				target = m.ResolveWorkspace(target, outID)
+			}
+		}
+		if w.Workspace != target {
+			m.MoveWindowToWorkspace(w, target)
+		}
 	}
 	// 2. Floating/tiled state and rect.
 	switch opts.floatMode {
 	case 1:
 		m.setFloating(w, true)
-		w.FloatRect = clampRectToArea(opts.rect, m.outputAreaForWorkspace(w.Workspace))
-		w.pendingFloatCenter = false
+		if opts.hasRect {
+			w.FloatRect = clampRectToArea(opts.rect, m.outputAreaForWorkspace(w.Workspace))
+			w.pendingFloatCenter = false
+		} else if w.FloatRect.Empty() {
+			m.initFloatRect(w)
+		}
 		m.markChanged()
 	case 2:
 		m.setFloating(w, false)

@@ -130,11 +130,28 @@ func defaultRestoreDeps() RestoreDeps {
 		}
 		return ParseState([]byte(out)), nil
 	}
+	deps.StateTimeout = func(timeout time.Duration) (State, error) {
+		if client == nil {
+			return State{}, ipcErr
+		}
+		out, err := client.CommandTimeout(timeout, "get", "state")
+		if err != nil {
+			return State{}, err
+		}
+		return ParseState([]byte(out)), nil
+	}
 	deps.Command = func(args ...string) error {
 		if client == nil {
 			return ipcErr
 		}
 		_, err := client.Command(args...)
+		return err
+	}
+	deps.CommandTimeout = func(timeout time.Duration, args ...string) error {
+		if client == nil {
+			return ipcErr
+		}
+		_, err := client.CommandTimeout(timeout, args...)
 		return err
 	}
 	deps.Spawn = func(argv []string, cwd string) (int, error) {
@@ -147,12 +164,33 @@ func defaultRestoreDeps() RestoreDeps {
 	return deps
 }
 
+func invokeState(deps RestoreDeps, timeout time.Duration) (State, error) {
+	if deps.StateTimeout != nil {
+		return deps.StateTimeout(timeout)
+	}
+	return deps.State()
+}
+
 func runSessionRestore(opts RestoreOptions, deps RestoreDeps) int {
 	if opts.Timeout <= 0 {
 		opts.Timeout = defaultRestoreTimeout
 	}
 	if opts.Timeout > maxRestoreTimeout {
 		opts.Timeout = maxRestoreTimeout
+	}
+	nowFn := deps.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	// Global deadline measured from the start of the CLI run; settings
+	// check, plan execution and IPC all share this budget.
+	globalDeadline := nowFn().Add(opts.Timeout)
+	budgetLeft := func() (time.Duration, bool) {
+		rem := globalDeadline.Sub(nowFn())
+		if rem <= 0 {
+			return 0, false
+		}
+		return rem, true
 	}
 	if opts.SessionPath == "" {
 		opts.SessionPath = DefaultSessionPath()
@@ -196,7 +234,12 @@ func runSessionRestore(opts RestoreOptions, deps RestoreDeps) int {
 	}
 	defer unlock()
 
-	st, err := deps.State()
+	rem, ok := budgetLeft()
+	if !ok {
+		logf("restore deadline exceeded before querying state; skipping")
+		return 0
+	}
+	st, err := invokeState(deps, rem)
 	if err != nil {
 		logf("get state failed: %v; skipping restore", err)
 		return 0
@@ -230,8 +273,14 @@ func runSessionRestore(opts RestoreOptions, deps RestoreDeps) int {
 		return 0
 	}
 
+	rem, ok = budgetLeft()
+	if !ok {
+		logf("restore deadline exceeded before executing plan; skipping")
+		return 0
+	}
+	deps.Now = nowFn
 	deps.Initial = st
-	deps.Timeout = opts.Timeout
+	deps.Timeout = rem
 	deps.Deny = lm.Deny
 	deps.Log = func(msg string) { logf("%s", msg) }
 	report := Execute(plan, deps)
@@ -255,6 +304,34 @@ func openRestoreLog(p string) *os.File {
 		return nil
 	}
 	return f
+}
+
+// restoreLockHeld reports whether another process (a session restore) holds
+// the restore lockfile.
+func restoreLockHeld() bool {
+	return restoreLockHeldAt(restoreLockPath())
+}
+
+func restoreLockHeldAt(p string) bool {
+	dir := filepath.Dir(p)
+	if dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return false
+		}
+	}
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+			return true
+		}
+		return false
+	}
+	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	return false
 }
 
 func acquireRestoreLock(p string) (func(), bool) {

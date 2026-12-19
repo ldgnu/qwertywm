@@ -7,9 +7,15 @@ import (
 	"fmt"
 	"net"
 	"sync"
+	"time"
 
 	"qwertywm/ipc"
 )
+
+// DefaultIPCCommandTimeout bounds a normal qwertywm IPC command so a wedged
+// compositor cannot hang the helper forever. Restore uses shorter deadlines
+// derived from its global budget via CommandTimeout.
+const DefaultIPCCommandTimeout = 5 * time.Second
 
 // CommandError is returned when qwertywm replies with success=false.
 type CommandError struct{ Msg string }
@@ -91,10 +97,25 @@ func NewIPCClient(path string) *IPCClient {
 	return &IPCClient{path: path}
 }
 
-func (c *IPCClient) dialLocked() error {
-	conn, err := net.Dial("unix", c.path)
+func (c *IPCClient) dialLocked(deadline time.Time) error {
+	var (
+		conn net.Conn
+		err  error
+	)
+	if !deadline.IsZero() {
+		d := time.Until(deadline)
+		if d <= 0 {
+			return errors.New("ipc: deadline exceeded")
+		}
+		conn, err = net.DialTimeout("unix", c.path, d)
+	} else {
+		conn, err = net.Dial("unix", c.path)
+	}
 	if err != nil {
 		return err
+	}
+	if !deadline.IsZero() {
+		_ = conn.SetDeadline(deadline)
 	}
 	c.conn = conn
 	c.r = bufio.NewReader(conn)
@@ -122,8 +143,16 @@ func (c *IPCClient) Close() error {
 	return nil
 }
 
-// Command runs one qwertywm command and returns its output.
+// Command runs one qwertywm command and returns its output, bounded by
+// DefaultIPCCommandTimeout.
 func (c *IPCClient) Command(args ...string) (string, error) {
+	return c.CommandTimeout(DefaultIPCCommandTimeout, args...)
+}
+
+// CommandTimeout runs one qwertywm command with a total timeout covering
+// dialing, writing and reading the reply. A non-positive timeout means no
+// deadline.
+func (c *IPCClient) CommandTimeout(timeout time.Duration, args ...string) (string, error) {
 	if len(args) == 0 {
 		return "", errors.New("empty command")
 	}
@@ -131,19 +160,29 @@ func (c *IPCClient) Command(args ...string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	var deadline time.Time
+	if timeout > 0 {
+		deadline = time.Now().Add(timeout)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	retried := false
 	for {
 		if c.conn == nil {
-			if err := c.dialLocked(); err != nil {
+			if err := c.dialLocked(deadline); err != nil {
 				return "", err
 			}
+		} else if !deadline.IsZero() {
+			if !time.Now().Before(deadline) {
+				c.dropLocked()
+				return "", errors.New("ipc: deadline exceeded")
+			}
+			_ = c.conn.SetDeadline(deadline)
 		}
 		if _, err := c.conn.Write(req); err != nil {
 			c.dropLocked()
-			if !retried {
+			if !retried && (deadline.IsZero() || time.Now().Before(deadline)) {
 				retried = true
 				continue
 			}
@@ -152,11 +191,14 @@ func (c *IPCClient) Command(args ...string) (string, error) {
 		line, err := c.r.ReadBytes('\n')
 		if err != nil {
 			c.dropLocked()
-			if !retried {
+			if !retried && (deadline.IsZero() || time.Now().Before(deadline)) {
 				retried = true
 				continue
 			}
 			return "", err
+		}
+		if !deadline.IsZero() && c.conn != nil {
+			_ = c.conn.SetDeadline(time.Time{})
 		}
 		return decodeResponse(line)
 	}

@@ -106,7 +106,7 @@ func TestPlanRestoreExistingWindowNoDuplicate(t *testing.T) {
 	if len(plan.ExistingCmds) != 2 {
 		t.Fatalf("existing cmds = %v", plan.ExistingCmds)
 	}
-	if !containsCmd(plan.ExistingCmds, "restore-window 10 workspace 2 tiled") {
+	if !containsCmd(plan.ExistingCmds, "restore-window 10 workspace 2 tiled fullscreen off") {
 		t.Errorf("missing restore-window for window 10: %v", plan.ExistingCmds)
 	}
 	if len(plan.ExistingFocus) != 1 || plan.ExistingFocus[0] != 10 {
@@ -209,5 +209,39 @@ func TestFormatPlanAndMatchWindow(t *testing.T) {
 	}
 	if !MatchWindow(SessionWindow{AppID: "kitty"}, Window{AppID: "kitty", Title: "anything"}) {
 		t.Error("empty saved title should match by app_id")
+	}
+}
+
+func TestPlanRestoreFloatingNilRectAndFullscreenOff(t *testing.T) {
+	session := Session{
+		Version:    1,
+		Outputs:    []SessionOutput{{Name: "HDMI-A-1", Workspace: "1"}},
+		Workspaces: []SessionWorkspace{{Name: "1", Output: "HDMI-A-1", Visible: true, Layout: "splith"}},
+		Windows: []SessionWindow{
+			{Order: 0, AppID: "kitty", Title: "float-no-rect", Workspace: "1",
+				Floating: true, Rect: nil, LaunchID: -1},
+			{Order: 1, AppID: "mpv", Title: "full", Workspace: "1",
+				Floating: false, Fullscreen: true, LaunchID: -1},
+		},
+	}
+	current := State{
+		Outputs:    []Output{{Name: "HDMI-A-1", Workspace: "1", Focused: true}},
+		Workspaces: []Workspace{{Name: "1", Output: "HDMI-A-1", Visible: true, Layout: "splith"}},
+		Windows: []Window{
+			{ID: 10, AppID: "kitty", Title: "float-no-rect", Workspace: "1"},
+			{ID: 11, AppID: "mpv", Title: "full", Workspace: "1", Fullscreen: true},
+		},
+	}
+	plan := PlanRestore(session, current, RestoreEnv{Deny: DefaultDeny})
+	if len(plan.ExistingCmds) != 2 {
+		t.Fatalf("existing cmds = %v", plan.ExistingCmds)
+	}
+	// Floating without a rect emits "floating" without coordinates.
+	if !containsCmd(plan.ExistingCmds, "restore-window 10 workspace 1 floating fullscreen off") {
+		t.Errorf("floating nil rect cmd = %v", plan.ExistingCmds)
+	}
+	// Fullscreen true emits on; fullscreen false emits off explicitly.
+	if !containsCmd(plan.ExistingCmds, "restore-window 11 workspace 1 tiled fullscreen on") {
+		t.Errorf("fullscreen on cmd = %v", plan.ExistingCmds)
 	}
 }

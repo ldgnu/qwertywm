@@ -65,6 +65,8 @@ type DaemonConfig struct {
 	SessionDebounce time.Duration
 	SessionMaxWait  time.Duration
 	LaunchMapPath   string
+	// SessionWriteFile overrides WriteSession (tests inject delays/failures).
+	SessionWriteFile func(path string, s Session) error
 }
 
 // Daemon is the single helper process: one subscribe connection to
@@ -100,6 +102,7 @@ type Daemon struct {
 	sessionFirstDirty      time.Time
 	sessionLastFingerprint string
 	sessionClosed          bool
+	sessionSeq             uint64
 	sessionProc            ProcReader
 	sessionLaunchMap       *LaunchMap
 	sessionSaveMu          sync.Mutex

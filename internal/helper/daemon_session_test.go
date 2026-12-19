@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -246,5 +248,105 @@ func TestRemoveSessionFile(t *testing.T) {
 	}
 	if err := RemoveSessionFile(p); err != nil {
 		t.Errorf("RemoveSessionFile missing file = %v, want nil", err)
+	}
+}
+
+func TestDaemonSessionRespectsRestoreLock(t *testing.T) {
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "restore.lock")
+	t.Setenv("QWERTYWM_RESTORE_LOCK", lockPath)
+	sessionFile := filepath.Join(dir, "session.json")
+	d, _ := startTestDaemon(t, DaemonConfig{
+		SessionFile:     sessionFile,
+		Proc:            sessionTestProc(),
+		SessionDebounce: 15 * time.Millisecond,
+		SessionMaxWait:  40 * time.Millisecond,
+		LaunchMapPath:   filepath.Join(dir, "missing.json"),
+		HotplugLogPath:  filepath.Join(dir, "hotplug.log"),
+	})
+	unlock, ok := acquireRestoreLock(lockPath)
+	if !ok {
+		t.Fatal("could not acquire restore lock")
+	}
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			unlock()
+		}
+	}
+	t.Cleanup(release)
+
+	d.applyState(stateJSON(t, sessionTestState(true, "during-restore")))
+	time.Sleep(120 * time.Millisecond)
+	if _, err := os.Stat(sessionFile); err == nil {
+		t.Fatal("daemon persisted session while restore lock was held")
+	}
+	if _, err := d.SaveSessionNow(); err == nil || !strings.Contains(err.Error(), "restore in progress") {
+		t.Errorf("SaveSessionNow during restore = %v, want restore in progress", err)
+	}
+	// New state arrives while the restore is still active; after the lock is
+	// released the deferred save must retry and persist the latest state.
+	d.applyState(stateJSON(t, sessionTestState(true, "after-restore")))
+	release()
+	if !waitForFile(t, sessionFile, 2*time.Second) {
+		t.Fatal("deferred session save did not run after restore lock released")
+	}
+	s, err := LoadSession(sessionFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Windows) != 1 || s.Windows[0].Title != "after-restore" {
+		t.Errorf("saved title = %+v, want after-restore", s.Windows)
+	}
+}
+
+func TestDaemonSessionCloseDuringInFlightSave(t *testing.T) {
+	dir := t.TempDir()
+	sessionFile := filepath.Join(dir, "session.json")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	d, _ := startTestDaemon(t, DaemonConfig{
+		SessionFile:     sessionFile,
+		Proc:            sessionTestProc(),
+		SessionDebounce: 10 * time.Millisecond,
+		SessionMaxWait:  30 * time.Millisecond,
+		LaunchMapPath:   filepath.Join(dir, "missing.json"),
+		SessionWriteFile: func(p string, s Session) error {
+			once.Do(func() { close(started) })
+			<-release
+			return WriteSession(p, s)
+		},
+	})
+	d.applyState(stateJSON(t, sessionTestState(true, "in-flight")))
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("save never started")
+	}
+	closed := make(chan struct{})
+	go func() {
+		d.Close()
+		close(closed)
+	}()
+	// Close must wait for the in-flight write and must not lose the save.
+	select {
+	case <-closed:
+		t.Fatal("Close returned while session write was still in flight")
+	case <-time.After(40 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-closed:
+	case <-time.After(time.Second):
+		t.Fatal("Close deadlocked after releasing write")
+	}
+	s, err := LoadSession(sessionFile)
+	if err != nil {
+		t.Fatalf("LoadSession after Close: %v", err)
+	}
+	if len(s.Windows) != 1 || s.Windows[0].Title != "in-flight" {
+		t.Errorf("saved session = %+v, want in-flight", s.Windows)
 	}
 }

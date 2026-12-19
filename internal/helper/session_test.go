@@ -493,3 +493,75 @@ func TestProcFSReaderStartTimeAndCmdline(t *testing.T) {
 		t.Error("StartTime(-1) succeeded")
 	}
 }
+
+func TestSessionFingerprintIgnoresSavedAt(t *testing.T) {
+	a := Session{Version: 1, SavedAt: "2026-12-19T12:00:00Z",
+		Launches: []Launch{{ID: 0, Argv: []string{"kitty"}, AppID: "kitty"}},
+		Windows:  []SessionWindow{{Order: 0, AppID: "kitty", Workspace: "1", LaunchID: 0}}}
+	b := a
+	b.SavedAt = "2026-12-19T12:00:05Z"
+	if SessionFingerprint(a) != SessionFingerprint(b) {
+		t.Error("fingerprint changed only because SavedAt changed")
+	}
+	c := a
+	c.Windows = append([]SessionWindow(nil), a.Windows...)
+	c.Windows[0].Title = "different"
+	if SessionFingerprint(a) == SessionFingerprint(c) {
+		t.Error("fingerprint unchanged after content change")
+	}
+}
+
+func TestSanitizeSessionRemapsLaunchIDs(t *testing.T) {
+	raw := []byte(`{
+		"version": 1,
+		"launches": [
+			{"id": 5, "argv": ["good1"], "app_id": "a"},
+			{"id": 6, "argv": [], "app_id": "bad"},
+			{"id": 9, "argv": ["good2"], "app_id": "b"}
+		],
+		"windows": [
+			{"order": 0, "app_id": "a", "workspace": "1", "launch_id": 5},
+			{"order": 1, "app_id": "bad", "workspace": "1", "launch_id": 6},
+			{"order": 2, "app_id": "b", "workspace": "1", "launch_id": 9},
+			{"order": 3, "app_id": "c", "workspace": "1", "launch_id": 7}
+		]
+	}`)
+	s, err := UnmarshalSession(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Launches) != 2 || s.Launches[0].ID != 0 || s.Launches[0].Argv[0] != "good1" ||
+		s.Launches[1].ID != 1 || s.Launches[1].Argv[0] != "good2" {
+		t.Fatalf("launches = %+v", s.Launches)
+	}
+	want := []int{0, -1, 1, -1}
+	if len(s.Windows) != len(want) {
+		t.Fatalf("windows = %+v", s.Windows)
+	}
+	for i, w := range s.Windows {
+		if w.LaunchID != want[i] {
+			t.Errorf("window[%d] launch_id = %d, want %d (app=%s)", i, w.LaunchID, want[i], w.AppID)
+		}
+	}
+	if err := s.Validate(); err != nil {
+		t.Errorf("sanitized session fails Validate: %v", err)
+	}
+	// Edited user file with duplicate launch ids drops the duplicate and
+	// remaps windows to the surviving launch (or -1).
+	dup := []byte(`{"version":1,"launches":[
+		{"id": 0, "argv": ["first"], "app_id": "a"},
+		{"id": 0, "argv": ["second"], "app_id": "b"}
+	],"windows":[
+		{"order":0,"app_id":"a","workspace":"1","launch_id":0}
+	]}`)
+	s2, err := UnmarshalSession(dup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s2.Launches) != 1 || s2.Launches[0].Argv[0] != "first" {
+		t.Errorf("duplicate launch handling = %+v", s2.Launches)
+	}
+	if len(s2.Windows) != 1 || s2.Windows[0].LaunchID != 0 {
+		t.Errorf("window launch remap = %+v", s2.Windows)
+	}
+}

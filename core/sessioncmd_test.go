@@ -242,3 +242,68 @@ func checkInvariantsAfter(t *testing.T, m *Model, args ...string) error {
 	}
 	return checkInvariants(m)
 }
+
+func TestRestoreWindowFloatingWithoutRectAndFullscreenOff(t *testing.T) {
+	m := twoOutputs()
+	m.WindowAdded(10)
+	m.WindowDimensions(10, 800, 600)
+	run(t, m, "toggle-fullscreen")
+	if m.Windows[10].FullscreenOn == 0 {
+		t.Fatal("setup: window not fullscreen")
+	}
+	if err := checkInvariantsAfter(t, m, "restore-window", "10", "floating", "fullscreen", "off"); err != nil {
+		t.Fatal(err)
+	}
+	w := m.Windows[10]
+	if !w.Floating {
+		t.Error("window not floating")
+	}
+	if w.FullscreenOn != 0 {
+		t.Errorf("fullscreen = %d, want off", w.FullscreenOn)
+	}
+	// "floating" without a rect centers using the known actual dimensions
+	// (1920x1080 output, 800x600 window).
+	if w.FloatRect != (Rect{X: 560, Y: 240, W: 800, H: 600}) {
+		t.Errorf("default floating rect = %v, want 560,240 800x600", w.FloatRect)
+	}
+	// Without known dimensions it still gets a non-empty centered rect.
+	m.WindowAdded(11)
+	if err := checkInvariantsAfter(t, m, "restore-window", "11", "floating"); err != nil {
+		t.Fatal(err)
+	}
+	if m.Windows[11].FloatRect.Empty() {
+		t.Error("floating without rect produced empty FloatRect")
+	}
+}
+
+func TestRestoreWindowLockedWorkspaceResolution(t *testing.T) {
+	m := twoOutputs()
+	run(t, m, "workspace-mode", "locked")
+	// Establish locked workspaces on each output.
+	run(t, m, "restore-workspace", "DP-1", "1", "splith")
+	run(t, m, "restore-workspace", "HDMI-A-1", "3", "stacking")
+	if m.Outputs[1].Workspace != "1@DP-1" || m.Outputs[2].Workspace != "3@HDMI-A-1" {
+		t.Fatalf("setup locked workspaces: %q / %q", m.Outputs[1].Workspace, m.Outputs[2].Workspace)
+	}
+	m.WindowAdded(10)
+	m.WindowAdded(11)
+	// Internal locked workspace name is used verbatim (no double suffix).
+	if err := checkInvariantsAfter(t, m, "restore-window", "10", "workspace", "3@HDMI-A-1"); err != nil {
+		t.Fatal(err)
+	}
+	if m.Windows[10].Workspace != "3@HDMI-A-1" {
+		t.Errorf("window 10 workspace = %q, want 3@HDMI-A-1", m.Windows[10].Workspace)
+	}
+	// A plain (user-facing) workspace name resolves against the focused
+	// output in locked mode instead of creating a bare hidden workspace.
+	run(t, m, "focus-output", "DP-1")
+	if err := checkInvariantsAfter(t, m, "restore-window", "11", "workspace", "9"); err != nil {
+		t.Fatal(err)
+	}
+	if m.Windows[11].Workspace != "9@DP-1" {
+		t.Errorf("window 11 workspace = %q, want 9@DP-1", m.Windows[11].Workspace)
+	}
+	if _, exists := m.Workspaces["9"]; exists {
+		t.Error("plain workspace 9 was created in locked mode")
+	}
+}

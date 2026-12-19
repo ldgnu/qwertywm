@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -12,14 +13,19 @@ type RestoreDeps struct {
 	Spawn   func(argv []string, cwd string) (int, error)
 	State   func() (State, error)
 	Command func(args ...string) error
-	Proc    ProcReader
-	Now     func() time.Time
-	Sleep   func(time.Duration)
-	Log     func(string)
-	Timeout time.Duration
-	DryRun  bool
-	Initial State
-	Deny    []string
+	// Optional deadline-aware variants. When set, Execute derives the
+	// remaining time from its global deadline and passes it so a wedged IPC
+	// cannot block past the timeout budget.
+	StateTimeout   func(timeout time.Duration) (State, error)
+	CommandTimeout func(timeout time.Duration, args ...string) error
+	Proc           ProcReader
+	Now            func() time.Time
+	Sleep          func(time.Duration)
+	Log            func(string)
+	Timeout        time.Duration
+	DryRun         bool
+	Initial        State
+	Deny           []string
 }
 
 // RestoreReport summarizes what Execute did.
@@ -36,14 +42,23 @@ type launchRuntime struct {
 	pid       int
 	active    bool
 	spawnPoll int
+	// pidSeen is true once a window process matching the spawned PID (or a
+	// descendant) has been observed, or a PID match has been made.
+	pidSeen bool
+	// pidWindowPresent is computed per poll: the snapshot contains at least
+	// one window whose process matches this launch's spawned PID.
+	pidWindowPresent bool
 }
 
 const restorePollInterval = 100 * time.Millisecond
 
-// Execute runs a restore plan with bounded polling. It applies workspace and
-// existing-window commands, launches each needed app once (no shell, no
-// Wait), correlates newly appearing windows to expectations by PID/descendant
-// then identity/FIFO, applies restore-window, and finally applies focus.
+var errRestoreDeadline = errors.New("restore deadline exceeded")
+
+// Execute runs a restore plan with bounded polling and a global deadline. It
+// applies workspace and existing-window commands, launches each needed app
+// once (no shell, no Wait), correlates newly appearing windows to
+// expectations by PID/descendant first and then identity/title/app_id FIFO,
+// applies restore-window, and finally applies focus.
 func Execute(plan Plan, deps RestoreDeps) RestoreReport {
 	var report RestoreReport
 	if deps.Now == nil {
@@ -72,6 +87,35 @@ func Execute(plan Plan, deps RestoreDeps) RestoreReport {
 	if deps.Timeout <= 0 {
 		deps.Timeout = 3 * time.Second
 	}
+	deadline := deps.Now().Add(deps.Timeout)
+	remaining := func() (time.Duration, bool) {
+		rem := deadline.Sub(deps.Now())
+		if rem <= 0 {
+			return 0, false
+		}
+		return rem, true
+	}
+	callCommand := func(args ...string) error {
+		rem, ok := remaining()
+		if !ok {
+			return errRestoreDeadline
+		}
+		if deps.CommandTimeout != nil {
+			return deps.CommandTimeout(rem, args...)
+		}
+		return deps.Command(args...)
+	}
+	callState := func() (State, error) {
+		rem, ok := remaining()
+		if !ok {
+			return State{}, errRestoreDeadline
+		}
+		if deps.StateTimeout != nil {
+			return deps.StateTimeout(rem)
+		}
+		return deps.State()
+	}
+
 	logf := func(format string, args ...any) {
 		deps.Log(fmt.Sprintf(format, args...))
 	}
@@ -88,12 +132,12 @@ func Execute(plan Plan, deps RestoreDeps) RestoreReport {
 
 	// Phase 1: workspaces/outputs/focus commands, then existing windows.
 	for _, c := range plan.WorkspaceCmds {
-		if err := deps.Command(c...); err != nil {
+		if err := callCommand(c...); err != nil {
 			recordErr("command %v: %v", c, err)
 		}
 	}
 	for _, c := range plan.ExistingCmds {
-		if err := deps.Command(c...); err != nil {
+		if err := callCommand(c...); err != nil {
 			recordErr("command %v: %v", c, err)
 		}
 		report.Existing++
@@ -110,11 +154,9 @@ func Execute(plan Plan, deps RestoreDeps) RestoreReport {
 		pending[i] = true
 	}
 	runtimes := make([]*launchRuntime, len(plan.Launches))
-	byLaunchID := make(map[int]*launchRuntime, len(plan.Launches))
 	for i, pl := range plan.Launches {
 		rt := &launchRuntime{launch: pl, spawnPoll: 0}
 		runtimes[i] = rt
-		byLaunchID[pl.Launch.ID] = rt
 		if len(pl.Launch.Argv) == 0 || pl.Launch.Argv[0] == "" {
 			recordErr("launch %d has empty argv; skipping", pl.Launch.ID)
 			dropExpectations(pl.Expects, pending, plan.Expectations, &report)
@@ -137,7 +179,6 @@ func Execute(plan Plan, deps RestoreDeps) RestoreReport {
 		deny = DefaultDeny
 	}
 	matchedLive := make(map[uint64]bool)
-	deadline := deps.Now().Add(deps.Timeout)
 	pollIndex := 0
 	stateErrLogged := false
 
@@ -145,10 +186,12 @@ func Execute(plan Plan, deps RestoreDeps) RestoreReport {
 		if len(pending) == 0 {
 			break
 		}
-		if pollIndex > 0 && !deps.Now().Before(deadline) {
-			break
+		if pollIndex > 0 {
+			if _, ok := remaining(); !ok {
+				break
+			}
 		}
-		st, err := deps.State()
+		st, err := callState()
 		pollIndex++
 		if err != nil {
 			if !stateErrLogged {
@@ -158,36 +201,65 @@ func Execute(plan Plan, deps RestoreDeps) RestoreReport {
 		} else {
 			cands := append([]Window(nil), st.Windows...)
 			sort.SliceStable(cands, func(i, j int) bool { return cands[i].ID < cands[j].ID })
-			for _, cand := range cands {
-				if initialIDs[cand.ID] || matchedLive[cand.ID] {
+
+			// Determine which launches already have a PID-matching window in
+			// this snapshot. This drives how quickly identity fallback is
+			// allowed when the real spawn PID is known.
+			for _, rt := range runtimes {
+				rt.pidWindowPresent = false
+				if !rt.active || rt.pid <= 0 {
 					continue
 				}
-				if isDenied("", cand.AppID, deny) {
-					continue
+				for _, w := range st.Windows {
+					if w.PID > 0 && (w.PID == rt.pid || ProcessDescends(deps.Proc, w.PID, rt.pid, 4)) {
+						rt.pidWindowPresent = true
+						break
+					}
 				}
-				expIdx, ok := pickExpectation(cand, pending, plan.Expectations, runtimes, deps.Proc, pollIndex)
-				if !ok {
-					continue
+			}
+
+			// Two passes per poll: PID/descendant matches always win over
+			// identity/FIFO fallback regardless of window ID order.
+			for pass := 0; pass < 2; pass++ {
+				for _, cand := range cands {
+					if initialIDs[cand.ID] || matchedLive[cand.ID] {
+						continue
+					}
+					if isDenied("", cand.AppID, deny) {
+						continue
+					}
+					var (
+						expIdx int
+						ok     bool
+					)
+					if pass == 0 {
+						expIdx, ok = pickExpectationPID(cand, pending, plan.Expectations, runtimes, deps.Proc)
+					} else {
+						expIdx, ok = pickExpectationFallback(cand, pending, plan.Expectations, runtimes, deps.Proc, pollIndex)
+					}
+					if !ok {
+						continue
+					}
+					w := plan.Expectations[expIdx]
+					args := restoreWindowArgs(cand.ID, w)
+					if err := callCommand(args...); err != nil {
+						recordErr("command %v: %v", args, err)
+					}
+					delete(pending, expIdx)
+					matchedLive[cand.ID] = true
+					report.Matched++
+					if w.Focused {
+						focusIDs = append(focusIDs, cand.ID)
+					}
+					logf("matched window %d (%s %q) to saved %q (%s) launch=%d",
+						cand.ID, cand.AppID, cand.Title, w.Title, w.Workspace, w.LaunchID)
 				}
-				w := plan.Expectations[expIdx]
-				args := restoreWindowArgs(cand.ID, w)
-				if err := deps.Command(args...); err != nil {
-					recordErr("command %v: %v", args, err)
-				}
-				delete(pending, expIdx)
-				matchedLive[cand.ID] = true
-				report.Matched++
-				if w.Focused {
-					focusIDs = append(focusIDs, cand.ID)
-				}
-				logf("matched window %d (%s %q) to saved %q (%s) launch=%d",
-					cand.ID, cand.AppID, cand.Title, w.Title, w.Workspace, w.LaunchID)
 			}
 		}
 		if len(pending) == 0 {
 			break
 		}
-		if !deps.Now().Before(deadline) {
+		if _, ok := remaining(); !ok {
 			break
 		}
 		deps.Sleep(restorePollInterval)
@@ -204,7 +276,7 @@ func Execute(plan Plan, deps RestoreDeps) RestoreReport {
 	// Phase 3: focus at the end only, avoiding focus flicker during restore.
 	for _, id := range focusIDs {
 		args := []string{"restore-window", strconv.FormatUint(id, 10), "focus"}
-		if err := deps.Command(args...); err != nil {
+		if err := callCommand(args...); err != nil {
 			recordErr("command %v: %v", args, err)
 		}
 	}
@@ -220,51 +292,75 @@ func dropExpectations(expects []int, pending map[int]bool, exp []SessionWindow, 
 	}
 }
 
-// pickExpectation chooses the best pending expectation for a candidate
-// window. It returns the expectation index and true when matched.
-func pickExpectation(cand Window, pending map[int]bool, exp []SessionWindow,
-	runtimes []*launchRuntime, proc ProcReader, pollIndex int) (int, bool) {
-	// 1. Processes related to a spawned launch PID.
+func relatedRuntimes(cand Window, runtimes []*launchRuntime, proc ProcReader) []*launchRuntime {
+	if cand.PID <= 0 {
+		return nil
+	}
 	var related []*launchRuntime
 	for _, rt := range runtimes {
-		if !rt.active || rt.pid <= 0 || cand.PID <= 0 {
+		if !rt.active || rt.pid <= 0 {
 			continue
 		}
 		if cand.PID == rt.pid || ProcessDescends(proc, cand.PID, rt.pid, 4) {
 			related = append(related, rt)
 		}
 	}
-	if len(related) > 0 {
-		bestIdx := -1
-		bestRank := 99
-		for idx := range exp {
-			if !pending[idx] {
-				continue
-			}
-			var rt *launchRuntime
-			for _, r := range related {
-				if exp[idx].LaunchID == r.launch.Launch.ID {
-					rt = r
-					break
-				}
-			}
-			if rt == nil {
-				continue
-			}
-			rank := pidMatchRank(exp[idx], cand)
-			if rank < bestRank || (rank == bestRank && bestIdx >= 0 && idx < bestIdx) {
-				bestRank = rank
-				bestIdx = idx
+	return related
+}
+
+// pickExpectationPID matches a candidate whose process belongs to a spawned
+// launch (direct PID or descendant) against that launch's pending
+// expectations, preferring exact/prefix title.
+func pickExpectationPID(cand Window, pending map[int]bool, exp []SessionWindow,
+	runtimes []*launchRuntime, proc ProcReader) (int, bool) {
+	related := relatedRuntimes(cand, runtimes, proc)
+	if len(related) == 0 {
+		return 0, false
+	}
+	for _, rt := range related {
+		rt.pidSeen = true
+	}
+	bestIdx := -1
+	bestRank := 99
+	for idx := range exp {
+		if !pending[idx] {
+			continue
+		}
+		matchedRelated := false
+		for _, r := range related {
+			if exp[idx].LaunchID == r.launch.Launch.ID {
+				matchedRelated = true
+				break
 			}
 		}
-		if bestIdx >= 0 {
-			return bestIdx, true
+		if !matchedRelated {
+			continue
+		}
+		rank := pidMatchRank(exp[idx], cand)
+		if rank < bestRank || (rank == bestRank && (bestIdx < 0 || idx < bestIdx)) {
+			bestRank = rank
+			bestIdx = idx
 		}
 	}
+	return bestIdx, bestIdx >= 0
+}
 
-	// 2. Identity/title matching and 3. app_id FIFO fallback, only for
-	// launches whose PID is unavailable and only on the first poll after
-	// the launch, so unrelated user windows are not adopted.
+// pickExpectationFallback matches by identity (app_id + equal/prefix title)
+// and then app_id FIFO when the process correlation does not apply (river did
+// not report a PID, the PID belongs to a wrapper/daemon, or the spawn PID
+// never shows up as a window process). It never considers a candidate whose
+// process belongs to another spawned launch, and never reuses matched windows
+// because pending/live tracking lives in Execute.
+func pickExpectationFallback(cand Window, pending map[int]bool, exp []SessionWindow,
+	runtimes []*launchRuntime, proc ProcReader, pollIndex int) (int, bool) {
+	if len(relatedRuntimes(cand, runtimes, proc)) > 0 {
+		// The candidate belongs to a spawned process; only PID matching may
+		// consume it.
+		return 0, false
+	}
+	if cand.AppID == "" {
+		return 0, false
+	}
 	bestIdx := -1
 	bestRank := 99
 	for idx := range exp {
@@ -272,7 +368,7 @@ func pickExpectation(cand Window, pending map[int]bool, exp []SessionWindow,
 			continue
 		}
 		e := exp[idx]
-		if e.AppID == "" || e.AppID != cand.AppID {
+		if e.AppID != cand.AppID {
 			continue
 		}
 		var rt *launchRuntime
@@ -282,10 +378,19 @@ func pickExpectation(cand Window, pending map[int]bool, exp []SessionWindow,
 				break
 			}
 		}
-		if rt == nil || !rt.active || rt.pid > 0 {
+		if rt == nil || !rt.active {
 			continue
 		}
-		if pollIndex-rt.spawnPoll > 1 {
+		if rt.pid <= 0 {
+			// No PID available from spawn: identity/FIFO fallback only on
+			// the first poll after the launch.
+			if pollIndex-rt.spawnPoll > 1 {
+				continue
+			}
+		} else if !rt.pidSeen && rt.pidWindowPresent && pollIndex-rt.spawnPoll <= 1 {
+			// A PID-matching window is present in the snapshot but has not
+			// been matched yet; give PID correlation priority for one poll
+			// before allowing identity fallback for other windows.
 			continue
 		}
 		rank := 3
@@ -299,10 +404,17 @@ func pickExpectation(cand Window, pending map[int]bool, exp []SessionWindow,
 			bestIdx = idx
 		}
 	}
-	if bestIdx >= 0 {
-		return bestIdx, true
+	return bestIdx, bestIdx >= 0
+}
+
+// pickExpectation is the combined matcher used by tests: PID/descendant
+// first, then identity/FIFO fallback.
+func pickExpectation(cand Window, pending map[int]bool, exp []SessionWindow,
+	runtimes []*launchRuntime, proc ProcReader, pollIndex int) (int, bool) {
+	if idx, ok := pickExpectationPID(cand, pending, exp, runtimes, proc); ok {
+		return idx, true
 	}
-	return 0, false
+	return pickExpectationFallback(cand, pending, exp, runtimes, proc, pollIndex)
 }
 
 func pidMatchRank(e SessionWindow, cand Window) int {

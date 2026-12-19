@@ -442,3 +442,162 @@ func TestCmdStringsHelperSanity(t *testing.T) {
 		t.Errorf("helper failed: %v", cmds)
 	}
 }
+
+func TestExecuteFallbackReachableWithRealSpawnPID(t *testing.T) {
+	clock := newFakeClock()
+	plan := Plan{
+		Launches: []PlanLaunch{{
+			Launch:  Launch{ID: 0, Argv: []string{"wrapper"}, AppID: "kitty"},
+			Expects: []int{0},
+		}},
+		Expectations: []SessionWindow{{Order: 0, AppID: "kitty", Title: "term", Workspace: "2", LaunchID: 0}},
+	}
+	fe := &fakeRestoreExec{clock: clock}
+	// Real spawn PID, but river reports PID 0 for the window (or a wrapper
+	// PID unrelated to the spawned process). Identity fallback must match.
+	fe.spawnFn = func([]string, string) (int, error) { return 4242, nil }
+	fe.stateFn = func() (State, error) {
+		return State{Windows: []Window{{ID: 30, AppID: "kitty", Title: "term — kitty", Workspace: "2", PID: 0}}}, nil
+	}
+	report := Execute(plan, fe.deps(plan))
+	if report.Matched != 1 {
+		t.Fatalf("matched = %d, want 1 (real PID fallback); logs=%v", report.Matched, fe.logs)
+	}
+	if !hasCmdPrefix(cmdStrings(fe.commands), "restore-window 30 workspace 2 tiled fullscreen off") {
+		t.Errorf("commands = %v", cmdStrings(fe.commands))
+	}
+	if len(clock.sleeps) != 0 {
+		t.Errorf("expected immediate fallback when no PID window exists, sleeps=%v", clock.sleeps)
+	}
+}
+
+func TestExecuteFallbackRealPIDDifferentProcessAppIDFIFO(t *testing.T) {
+	clock := newFakeClock()
+	plan := Plan{
+		Launches: []PlanLaunch{{
+			Launch:  Launch{ID: 0, Argv: []string{"flatpak-run"}, AppID: "kitty"},
+			Expects: []int{0},
+		}},
+		Expectations: []SessionWindow{{Order: 0, AppID: "kitty", Title: "saved", Workspace: "3", LaunchID: 0}},
+	}
+	fe := &fakeRestoreExec{clock: clock}
+	fe.spawnFn = func([]string, string) (int, error) { return 4242, nil }
+	// Window has a different (wrapper/sandbox) PID and a changed title;
+	// app_id FIFO fallback must still match.
+	fe.stateFn = func() (State, error) {
+		return State{Windows: []Window{{ID: 31, AppID: "kitty", Title: "renamed", Workspace: "1", PID: 9999}}}, nil
+	}
+	report := Execute(plan, fe.deps(plan))
+	if report.Matched != 1 {
+		t.Fatalf("matched = %d, want 1; logs=%v", report.Matched, fe.logs)
+	}
+	if !hasCmdPrefix(cmdStrings(fe.commands), "restore-window 31 workspace 3 tiled fullscreen off") {
+		t.Errorf("commands = %v", cmdStrings(fe.commands))
+	}
+}
+
+func TestExecutePIDWindowWinsAndSecondWindowFallsBack(t *testing.T) {
+	clock := newFakeClock()
+	plan := Plan{
+		Launches: []PlanLaunch{{
+			Launch:  Launch{ID: 0, Argv: []string{"zen"}, AppID: "zen"},
+			Expects: []int{0, 1},
+		}},
+		Expectations: []SessionWindow{
+			{Order: 0, AppID: "zen", Title: "Inbox", Workspace: "1", LaunchID: 0},
+			{Order: 1, AppID: "zen", Title: "Docs", Workspace: "2", LaunchID: 0},
+		},
+	}
+	fe := &fakeRestoreExec{clock: clock}
+	fe.spawnFn = func([]string, string) (int, error) { return 4242, nil }
+	fe.stateFn = func() (State, error) {
+		return State{Windows: []Window{
+			// Lower ID with PID 0 and title matching "Docs" comes first;
+			// PID match for "Inbox" must still win over identity order.
+			{ID: 40, AppID: "zen", Title: "Docs", Workspace: "2", PID: 0},
+			{ID: 41, AppID: "zen", Title: "Inbox", Workspace: "1", PID: 4242},
+		}}, nil
+	}
+	report := Execute(plan, fe.deps(plan))
+	if report.Matched != 2 {
+		t.Fatalf("matched = %d, want 2; cmds=%v logs=%v", report.Matched, cmdStrings(fe.commands), fe.logs)
+	}
+	cmds := cmdStrings(fe.commands)
+	if !hasCmdPrefix(cmds, "restore-window 41 workspace 1 tiled fullscreen off") {
+		t.Errorf("PID window 41 not matched to Inbox: %v", cmds)
+	}
+	if !hasCmdPrefix(cmds, "restore-window 40 workspace 2 tiled fullscreen off") {
+		t.Errorf("fallback window 40 not matched to Docs: %v", cmds)
+	}
+}
+
+func TestExecuteOneWindowCannotSatisfyTwoExpectations(t *testing.T) {
+	clock := newFakeClock()
+	plan := Plan{
+		Launches: []PlanLaunch{{
+			Launch:  Launch{ID: 0, Argv: []string{"kitty"}, AppID: "kitty"},
+			Expects: []int{0, 1},
+		}},
+		Expectations: []SessionWindow{
+			{Order: 0, AppID: "kitty", Workspace: "1", LaunchID: 0},
+			{Order: 1, AppID: "kitty", Workspace: "2", LaunchID: 0},
+		},
+	}
+	fe := &fakeRestoreExec{clock: clock}
+	fe.spawnFn = func([]string, string) (int, error) { return 4242, nil }
+	fe.stateFn = func() (State, error) {
+		return State{Windows: []Window{{ID: 50, AppID: "kitty", PID: 0}}}, nil
+	}
+	deps := fe.deps(plan)
+	deps.Timeout = 250 * time.Millisecond
+	report := Execute(plan, deps)
+	if report.Matched != 1 || len(report.Unmatched) != 1 {
+		t.Errorf("report = %+v, want 1 match and 1 unmatched", report)
+	}
+	cmds := cmdStrings(fe.commands)
+	count := 0
+	for _, c := range cmds {
+		if strings.HasPrefix(c, "restore-window 50 ") {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Errorf("window 50 matched %d times: %v", count, cmds)
+	}
+}
+
+func TestExecuteUsesDeadlineAwareStateTimeout(t *testing.T) {
+	plan := Plan{
+		Launches: []PlanLaunch{{
+			Launch:  Launch{ID: 0, Argv: []string{"kitty"}, AppID: "kitty"},
+			Expects: []int{0},
+		}},
+		Expectations: []SessionWindow{{Order: 0, AppID: "kitty", Workspace: "1", LaunchID: 0}},
+	}
+	stateCalls := 0
+	var observed time.Duration
+	deps := RestoreDeps{
+		Spawn:   func([]string, string) (int, error) { return 4242, nil },
+		Timeout: 120 * time.Millisecond,
+		StateTimeout: func(timeout time.Duration) (State, error) {
+			stateCalls++
+			observed = timeout
+			time.Sleep(timeout)
+			return State{}, errors.New("ipc deadline")
+		},
+		CommandTimeout: func(time.Duration, ...string) error { return nil },
+		Log:            func(string) {},
+	}
+	start := time.Now()
+	report := Execute(plan, deps)
+	elapsed := time.Since(start)
+	if elapsed > 600*time.Millisecond {
+		t.Errorf("Execute with blocked IPC took %v, want bounded near timeout", elapsed)
+	}
+	if stateCalls == 0 || observed <= 0 {
+		t.Errorf("StateTimeout not used: calls=%d observed=%v", stateCalls, observed)
+	}
+	if len(report.Unmatched) != 1 || len(report.Errors) == 0 {
+		t.Errorf("report = %+v", report)
+	}
+}

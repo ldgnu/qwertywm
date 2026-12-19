@@ -2,10 +2,30 @@ package helper
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"time"
 )
+
+// errRestoreInProgress tells the session saver to defer writes while a
+// session restore (holding the restore lockfile) is mutating the WM state.
+var errRestoreInProgress = errors.New("session restore in progress")
+
+const restoreSaveRetryInterval = 200 * time.Millisecond
+
+func (d *Daemon) scheduleSessionTimerLocked(delay time.Duration) {
+	if d.sessionClosed {
+		return
+	}
+	if delay < 0 {
+		delay = 0
+	}
+	if d.sessionTimer != nil {
+		d.sessionTimer.Stop()
+	}
+	d.sessionTimer = time.AfterFunc(delay, d.onSessionTimer)
+}
 
 // noteSessionState schedules a debounced session save after every state
 // update. When the session-restore setting is off it cancels any pending
@@ -31,6 +51,7 @@ func (d *Daemon) noteSessionState(st State) {
 		d.sessionDirty = true
 		d.sessionFirstDirty = now
 	}
+	d.sessionSeq++
 	debounce := d.cfg.SessionDebounce
 	if debounce <= 0 {
 		debounce = time.Millisecond
@@ -43,10 +64,7 @@ func (d *Daemon) noteSessionState(st State) {
 	if delay < 0 {
 		delay = 0
 	}
-	if d.sessionTimer != nil {
-		d.sessionTimer.Stop()
-	}
-	d.sessionTimer = time.AfterFunc(delay, d.onSessionTimer)
+	d.scheduleSessionTimerLocked(delay)
 	d.sessionMu.Unlock()
 }
 
@@ -56,16 +74,55 @@ func (d *Daemon) onSessionTimer() {
 		d.sessionMu.Unlock()
 		return
 	}
-	d.sessionDirty = false
-	d.sessionFirstDirty = time.Time{}
+	seq := d.sessionSeq
 	d.sessionTimer = nil
 	d.sessionMu.Unlock()
 
 	st, ok := d.currentState()
 	if !ok || !st.Settings.SessionRestore {
+		d.sessionMu.Lock()
+		if d.sessionSeq == seq && !d.sessionClosed {
+			d.sessionDirty = false
+			d.sessionFirstDirty = time.Time{}
+		}
+		d.sessionMu.Unlock()
 		return
 	}
-	if _, err := d.persistSession(st, false); err != nil {
+
+	// Hold sessionSaveMu across the write. Close() waits on this mutex and
+	// sees sessionDirty still true until the write completes, so a flush can
+	// never be lost in the gap between clearing dirty and persisting.
+	d.sessionSaveMu.Lock()
+	d.sessionMu.Lock()
+	if d.sessionClosed {
+		// Close() will flush while holding sessionSaveMu after we release.
+		d.sessionMu.Unlock()
+		d.sessionSaveMu.Unlock()
+		return
+	}
+	d.sessionMu.Unlock()
+	_, err := d.persistSessionLocked(st, false)
+	d.sessionSaveMu.Unlock()
+
+	switch {
+	case err == nil:
+		d.sessionMu.Lock()
+		if d.sessionSeq == seq {
+			d.sessionDirty = false
+			d.sessionFirstDirty = time.Time{}
+		} else if d.sessionTimer == nil && !d.sessionClosed {
+			// A newer state arrived while saving; make sure it gets saved.
+			d.scheduleSessionTimerLocked(0)
+		}
+		d.sessionMu.Unlock()
+	case errors.Is(err, errRestoreInProgress):
+		d.logHotplug("session save deferred: restore in progress")
+		d.sessionMu.Lock()
+		if !d.sessionClosed && d.sessionDirty {
+			d.scheduleSessionTimerLocked(restoreSaveRetryInterval)
+		}
+		d.sessionMu.Unlock()
+	default:
 		d.logHotplug("session save: " + err.Error())
 	}
 }
@@ -78,8 +135,6 @@ func (d *Daemon) closeSession() {
 		d.sessionTimer = nil
 	}
 	pending := d.sessionDirty
-	d.sessionDirty = false
-	d.sessionFirstDirty = time.Time{}
 	d.sessionMu.Unlock()
 
 	// Wait for any in-flight timer save to finish before the process exits.
@@ -90,9 +145,26 @@ func (d *Daemon) closeSession() {
 	}
 	st, ok := d.currentState()
 	if !ok || !st.Settings.SessionRestore {
+		d.sessionMu.Lock()
+		d.sessionDirty = false
+		d.sessionFirstDirty = time.Time{}
+		d.sessionMu.Unlock()
 		return
 	}
-	if _, err := d.persistSessionLocked(st, false); err != nil {
+	_, err := d.persistSessionLocked(st, false)
+	switch {
+	case err == nil:
+		d.sessionMu.Lock()
+		d.sessionDirty = false
+		d.sessionFirstDirty = time.Time{}
+		d.sessionMu.Unlock()
+	case errors.Is(err, errRestoreInProgress):
+		d.logHotplug("session flush skipped: restore in progress")
+		d.sessionMu.Lock()
+		d.sessionDirty = false
+		d.sessionFirstDirty = time.Time{}
+		d.sessionMu.Unlock()
+	default:
 		d.logHotplug("session flush: " + err.Error())
 	}
 }
@@ -115,6 +187,9 @@ func (d *Daemon) persistSessionLocked(st State, force bool) (bool, error) {
 	if !st.Settings.SessionRestore {
 		return false, fmt.Errorf("session-restore is off")
 	}
+	if restoreLockHeld() {
+		return false, errRestoreInProgress
+	}
 	session := BuildSession(st, d.sessionProc, SessionOptions{
 		LaunchMap: d.sessionLaunchMap,
 		Log:       func(msg string) { d.logHotplug("session: " + msg) },
@@ -127,7 +202,11 @@ func (d *Daemon) persistSessionLocked(st State, force bool) (bool, error) {
 	}
 	d.sessionMu.Unlock()
 
-	if err := WriteSession(d.cfg.SessionFile, session); err != nil {
+	write := d.cfg.SessionWriteFile
+	if write == nil {
+		write = WriteSession
+	}
+	if err := write(d.cfg.SessionFile, session); err != nil {
 		return false, err
 	}
 	d.sessionMu.Lock()

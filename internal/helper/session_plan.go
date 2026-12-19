@@ -56,12 +56,16 @@ func restoreWindowArgs(id uint64, w SessionWindow) []string {
 			args = append(args, "floating",
 				strconv.Itoa(w.Rect.X), strconv.Itoa(w.Rect.Y),
 				strconv.Itoa(w.Rect.W), strconv.Itoa(w.Rect.H))
+		} else {
+			args = append(args, "floating")
 		}
 	} else {
 		args = append(args, "tiled")
 	}
 	if w.Fullscreen {
 		args = append(args, "fullscreen", "on")
+	} else {
+		args = append(args, "fullscreen", "off")
 	}
 	return args
 }

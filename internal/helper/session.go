@@ -655,6 +655,7 @@ func SanitizeSession(s Session) (Session, []string) {
 		w.Params = clampSessionParams(w.Params)
 		out.Workspaces = append(out.Workspaces, w)
 	}
+	launchRemap := make(map[int]int, len(s.Launches))
 	for _, l := range s.Launches {
 		if len(out.Launches) >= MaxSessionLaunches {
 			issues = append(issues, "launch limit reached")
@@ -662,6 +663,14 @@ func SanitizeSession(s Session) (Session, []string) {
 		}
 		if !validArgv(l.Argv) {
 			issues = append(issues, "dropped launch with invalid argv")
+			continue
+		}
+		if l.ID < 0 {
+			issues = append(issues, "dropped launch with negative id")
+			continue
+		}
+		if _, dup := launchRemap[l.ID]; dup {
+			issues = append(issues, "dropped launch with duplicate id")
 			continue
 		}
 		if l.Cwd != "" && (!filepath.IsAbs(l.Cwd) || !validPlainString(l.Cwd, MaxSessionCwdLen)) {
@@ -673,7 +682,9 @@ func SanitizeSession(s Session) (Session, []string) {
 		if !validPlainString(l.AppID, MaxSessionAppIDLen) {
 			l.AppID = ""
 		}
-		l.ID = len(out.Launches)
+		newID := len(out.Launches)
+		launchRemap[l.ID] = newID
+		l.ID = newID
 		out.Launches = append(out.Launches, l)
 	}
 	for _, w := range s.Windows {
@@ -685,7 +696,12 @@ func SanitizeSession(s Session) (Session, []string) {
 			issues = append(issues, "dropped invalid window entry")
 			continue
 		}
-		if w.LaunchID < 0 || w.LaunchID >= len(out.Launches) {
+		if w.LaunchID < 0 {
+			w.LaunchID = -1
+		} else if newID, ok := launchRemap[w.LaunchID]; ok {
+			w.LaunchID = newID
+		} else {
+			issues = append(issues, "dropped dangling launch reference on window")
 			w.LaunchID = -1
 		}
 		if w.Rect != nil {
@@ -907,9 +923,12 @@ func WriteSession(p string, s Session) error {
 }
 
 // SessionFingerprint returns a stable hash of the session content used to
-// skip redundant writes.
+// skip redundant writes. SavedAt is excluded so an unchanged session captured
+// at a different second hashes identically.
 func SessionFingerprint(s Session) string {
-	b, err := json.Marshal(s)
+	norm := s
+	norm.SavedAt = ""
+	b, err := json.Marshal(norm)
 	if err != nil {
 		return ""
 	}
