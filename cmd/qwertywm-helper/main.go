@@ -43,6 +43,8 @@ func main() {
 		os.Exit(runWS(args))
 	case "monitors":
 		os.Exit(runMonitors(args))
+	case "session":
+		os.Exit(runSession(args))
 	default:
 		printUsage()
 		os.Exit(2)
@@ -54,7 +56,8 @@ func printUsage() {
   daemon                          single helper daemon (subscribe, i3-ipc, hotplug)
   layout [--stream|--watch|--cycle]  waybar layout indicator / cycler
   ws view|send|move <1-20> | ws cycle next|prev
-  monitors apply|list`)
+  monitors apply|list
+  session save|show|clear|restore [--timeout 3s] [--dry-run] [--force]`)
 }
 
 func runDaemon() int {

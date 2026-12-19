@@ -59,6 +59,12 @@ type DaemonConfig struct {
 	HotplugLogPath    string        // "-" disables logging
 	SubscribeRetryMin time.Duration
 	SubscribeRetryMax time.Duration
+	// Session persistence (opt-in via the session-restore setting).
+	SessionFile     string
+	Proc            ProcReader
+	SessionDebounce time.Duration
+	SessionMaxWait  time.Duration
+	LaunchMapPath   string
 }
 
 // Daemon is the single helper process: one subscribe connection to
@@ -87,6 +93,16 @@ type Daemon struct {
 
 	subMu   sync.Mutex
 	subConn net.Conn
+
+	sessionMu              sync.Mutex
+	sessionTimer           *time.Timer
+	sessionDirty           bool
+	sessionFirstDirty      time.Time
+	sessionLastFingerprint string
+	sessionClosed          bool
+	sessionProc            ProcReader
+	sessionLaunchMap       *LaunchMap
+	sessionSaveMu          sync.Mutex
 
 	defaultClient *IPCClient
 	logMu         sync.Mutex
@@ -123,11 +139,36 @@ func NewDaemon(cfg DaemonConfig) *Daemon {
 			return nil
 		}
 	}
+	if cfg.SessionFile == "" {
+		cfg.SessionFile = DefaultSessionPath()
+	}
+	if cfg.SessionDebounce == 0 {
+		cfg.SessionDebounce = 1500 * time.Millisecond
+	}
+	if cfg.SessionMaxWait <= 0 {
+		cfg.SessionMaxWait = 5 * time.Second
+	}
+	if cfg.Proc == nil {
+		cfg.Proc = ProcFSReader{}
+	}
+	if cfg.LaunchMapPath == "" {
+		cfg.LaunchMapPath = DefaultLaunchMapPath()
+	}
+	proc := cfg.Proc
+	if _, ok := proc.(*ProcCache); !ok {
+		proc = NewProcCache(proc)
+	}
+	lm, _ := LoadLaunchMap(cfg.LaunchMapPath)
+	if lm == nil {
+		lm = DefaultLaunchMap()
+	}
 	return &Daemon{
-		cfg:         cfg,
-		done:        make(chan struct{}),
-		helperHub:   newHelperHub(),
-		helperConns: make(map[net.Conn]struct{}),
+		cfg:              cfg,
+		done:             make(chan struct{}),
+		helperHub:        newHelperHub(),
+		helperConns:      make(map[net.Conn]struct{}),
+		sessionProc:      proc,
+		sessionLaunchMap: lm,
 	}
 }
 
@@ -182,10 +223,12 @@ func (d *Daemon) Start() error {
 	return nil
 }
 
-// Close stops listeners/sockets and active connections.
+// Close stops listeners/sockets and active connections, flushing any
+// pending session save first.
 func (d *Daemon) Close() error {
 	d.closeOnce.Do(func() {
 		close(d.done)
+		d.closeSession()
 		if d.helperListener != nil {
 			_ = d.helperListener.Close()
 			_ = os.Remove(d.cfg.HelperSock)
@@ -268,6 +311,7 @@ func (d *Daemon) applyState(raw []byte) {
 	if d.i3 != nil {
 		d.i3.BroadcastStateChange()
 	}
+	d.noteSessionState(st)
 	d.updateHotplug(st)
 }
 
@@ -611,6 +655,8 @@ func (d *Daemon) handleHelperRequest(req HelperRequest) any {
 	switch req.Op {
 	case "state":
 		return d.currentStateReply()
+	case "session":
+		return d.handleSession(req)
 	case "pointer-focus":
 		return d.handlePointerFocus(req.Name)
 	case "cycle-layout":
