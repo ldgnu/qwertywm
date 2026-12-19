@@ -9,6 +9,16 @@ type pointerOp struct {
 	// applied relative to it so the op is stateless with respect to event
 	// coalescing (op_delta carries the total delta since the op started).
 	start Rect
+	// The fields below record the context the window had when the op began
+	// so EndPointerOp can relocate a window dropped on another output.
+	origWorkspace string
+	origOutput    OutputID
+	// wasTreeLeaf reports whether the window was a leaf of its workspace's
+	// tiling tree before StartPointerOp mutated it.
+	wasTreeLeaf bool
+	// wasFloating reports whether the window was in its workspace's
+	// floating list (Window.Floating) before the op began.
+	wasFloating bool
 }
 
 // minimum window dimensions during an interactive resize when the client
@@ -33,6 +43,18 @@ func (m *Model) StartPointerOp(id WindowID, action PointerAction) bool {
 	if action != PointerActionMove && action != PointerActionResize {
 		return false
 	}
+	origWorkspace := w.Workspace
+	wasFloating := w.Floating
+	wasTreeLeaf := false
+	if ws := m.Workspaces[w.Workspace]; ws != nil {
+		if leaf, _ := findLeaf(ws.Root, id); leaf != nil {
+			wasTreeLeaf = true
+		}
+	}
+	origOutput := m.workspaceVisibleOn(w.Workspace)
+	if origOutput == 0 {
+		origOutput = m.FocusedOutput
+	}
 	if w.Floating || isFloatingLayout(m.Workspaces[w.Workspace]) {
 		// A window in the floating layout behaves like a floating window
 		// but keeps its leaf in the tiling tree.
@@ -49,7 +71,15 @@ func (m *Model) StartPointerOp(id WindowID, action PointerAction) bool {
 		m.setFloating(w, true)
 	}
 	m.focusWindow(w)
-	m.op = &pointerOp{window: id, action: action, start: w.FloatRect}
+	m.op = &pointerOp{
+		window:        id,
+		action:        action,
+		start:         w.FloatRect,
+		origWorkspace: origWorkspace,
+		origOutput:    origOutput,
+		wasTreeLeaf:   wasTreeLeaf,
+		wasFloating:   wasFloating,
+	}
 	m.markChanged()
 	return true
 }
@@ -99,13 +129,85 @@ func (m *Model) PointerOpDelta(dx, dy int32) {
 	}
 }
 
-// EndPointerOp finishes the interactive op, if any.
+// EndPointerOp finishes the interactive op, if any. A move that ends on a
+// different output relocates the window to the workspace currently shown on
+// that output: windows that were tiled leaves return to the destination
+// workspace's tiling tree (or floating-layout leaves), while floating windows
+// stay floating with their rect clamped to the destination's usable area.
 func (m *Model) EndPointerOp() {
 	if m.op == nil {
 		return
 	}
+	op := m.op
 	m.op = nil
+	if op.action == PointerActionMove {
+		if w, ok := m.Windows[op.window]; ok {
+			m.relocateAfterPointerMove(w, op)
+		}
+	}
 	m.markChanged()
+}
+
+// relocateAfterPointerMove moves w to the workspace visible on the output
+// where its final float rect landed when that differs from the output it
+// started on.
+func (m *Model) relocateAfterPointerMove(w *Window, op *pointerOp) {
+	dest := m.outputAtRect(w.FloatRect)
+	if dest == 0 || dest == op.origOutput {
+		return
+	}
+	out, ok := m.Outputs[dest]
+	if !ok || out.Workspace == "" {
+		return
+	}
+	name := out.Workspace
+	if w.Workspace != name {
+		m.MoveWindowToWorkspace(w, name)
+	}
+	if op.wasTreeLeaf && !op.wasFloating {
+		if w.Floating {
+			m.setFloating(w, false)
+		}
+		if ws := m.Workspaces[name]; isFloatingLayout(ws) {
+			w.FloatRect = clampRectToArea(w.FloatRect, out.Usable())
+		}
+	} else if w.Floating {
+		w.FloatRect = clampRectToArea(w.FloatRect, out.Usable())
+	}
+	m.focusWindow(w)
+}
+
+// outputAtRect returns the output with the largest intersection area with r.
+// If r overlaps no output, it falls back to the output containing r's center.
+// Returns 0 if neither finds a match.
+func (m *Model) outputAtRect(r Rect) OutputID {
+	var best OutputID
+	var bestArea int64
+	for _, id := range m.outputOrder {
+		out := m.Outputs[id]
+		if out == nil {
+			continue
+		}
+		inter := r.Intersect(out.Rect)
+		if inter.Empty() {
+			continue
+		}
+		area := int64(inter.W) * int64(inter.H)
+		if area > bestArea {
+			bestArea = area
+			best = id
+		}
+	}
+	if best != 0 {
+		return best
+	}
+	cx, cy := r.Center()
+	for _, id := range m.outputOrder {
+		if out := m.Outputs[id]; out != nil && out.Rect.Contains(cx, cy) {
+			return id
+		}
+	}
+	return 0
 }
 
 // PointerOpWindow returns the window being interactively manipulated, or 0.
