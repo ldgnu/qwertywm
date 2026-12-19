@@ -1,6 +1,9 @@
 /qwertywm
 /qwertywmctl
 /qwertywm-helper
+/qwertywm-pointer-focus
+/cmd/qwertywm-pointer-focus/wlr-layer-shell-unstable-v1-client-protocol.h
+/cmd/qwertywm-pointer-focus/wlr-layer-shell-unstable-v1-protocol.c
 /weir
 /weirctl
 /wmsim
