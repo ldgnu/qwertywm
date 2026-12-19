@@ -22,7 +22,7 @@ La sesión se inicia con `config/bin/start-qwertywm`, que prepara el entorno
 Wayland y ejecuta `dbus-run-session -- river`. River corre `~/.config/river/init`,
 que aplica monitores, lanza las apps de fondo (portales incluidos), inicia
 qwertywm, carga `~/.config/qwertywm/config`, levanta waybar/wallpapers y deja
-corriendo los helpers (`qwerty-hotplug`, `swayidle`, etc.).
+corriendo los helpers (`qwertywm-helper daemon`, `swayidle`, etc.).
 
 También se puede autostartear al loguear en una tty local desde
 `~/.bash_profile`, que ejecuta `$HOME/.local/bin/start-qwertywm` cuando no hay

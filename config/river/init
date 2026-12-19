@@ -8,7 +8,7 @@ unset LD_PRELOAD
 mkdir -p "$HOME/.cache/qwertywm" "$HOME/.local/state"
 
 # Monitores (wlr-randr), en primer plano para que los outputs estén listos
-"$HOME/.local/bin/qwerty-monitors" apply >/dev/null 2>&1
+qwertywm-helper monitors apply >/dev/null 2>&1
 
 # Apps de fondo
 gentoo-pipewire-launcher >/dev/null 2>&1 &
@@ -28,8 +28,10 @@ qwertywmctl wait-for-socket 10
 . "$HOME/.config/qwertywm/config"
 printf 'latam\n' > "$HOME/.cache/qwertywm/kbd"
 
+# Helper único (subscribe compartido, swayipc, hotplug, layout, ws, monitors)
+qwertywm-helper daemon >/dev/null 2>&1 &
+
 # Waybar (config actual ~/.config/waybar)
-"$HOME/.local/bin/qwertywm-swayipc" >/dev/null 2>&1 &
 "$HOME/.local/bin/bar-start" >/dev/null 2>&1 &
 
 # Bordes del tema + wallpapers
@@ -44,9 +46,6 @@ sleep 0.6
 
 # Foco de output al mover el mouse a un monitor vacío (cliente layer-shell)
 "$HOME/.local/bin/qwertywm-pointer-focus" >/dev/null 2>&1 &
-
-# Watcher de hotplug de monitores
-"$HOME/.local/bin/qwerty-hotplug" >/dev/null 2>&1 &
 
 # Idle
 swayidle -w \

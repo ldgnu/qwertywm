@@ -77,14 +77,14 @@
   },
 
   "custom/layout": {
-    "exec": "python3 $HOME/.config/waybar/scripts/qwertywm-layout.py --stream",
+    "exec": "qwertywm-helper layout --stream",
     "return-type": "json",
     "escape": false,
     "restart-interval": 2,
     "tooltip": true,
-    "on-click": "$HOME/.config/waybar/scripts/qwertywm-layout.py --cycle",
-    "on-scroll-up": "$HOME/.config/waybar/scripts/qwertywm-layout.py --cycle",
-    "on-scroll-down": "$HOME/.config/waybar/scripts/qwertywm-layout.py --cycle"
+    "on-click": "qwertywm-helper layout --cycle",
+    "on-scroll-up": "qwertywm-helper layout --cycle",
+    "on-scroll-down": "qwertywm-helper layout --cycle"
   },
 
   "custom/now": {
