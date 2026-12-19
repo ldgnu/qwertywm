@@ -223,8 +223,10 @@ func arrangeTabbed(area Rect, count int, p LayoutParams) []Rect {
 	return arrangeMonocle(area, count, p)
 }
 
-// arrangeFibonacci uses a fibonacci spiral: each window takes a portion
-// of the remaining space, alternating horizontal and vertical splits.
+// arrangeFibonacci is the classic dwindle/fibonacci layout. Each window
+// takes a half of the remaining usable rectangle, alternating horizontal and
+// vertical splits, and the last window keeps the final remainder. Index 0 is
+// the left/top window and the rest spiral to the right/bottom.
 func arrangeFibonacci(area Rect, count int, p LayoutParams) []Rect {
 	if count <= 0 {
 		return nil
@@ -238,24 +240,71 @@ func arrangeFibonacci(area Rect, count int, p LayoutParams) []Rect {
 		inner = 0
 	}
 	usable := applyOuterGap(area, outer)
+	if count == 1 {
+		return []Rect{usable}
+	}
 	rects := make([]Rect, count)
 	r := usable
-	for i := 0; i < count; i++ {
-		rects[i] = r
-		if i < count-1 {
-			// Alternate: split horizontally, then vertically
-			if i%2 == 0 {
-				// Vertical split: left half
-				w := (r.W - inner) / 2
-				r = Rect{X: r.X, Y: r.Y, W: w, H: r.H}
-			} else {
-				// Horizontal split: top half
-				h := (r.H - inner) / 2
-				r = Rect{X: r.X + r.W + inner, Y: r.Y, W: r.W, H: h}
+	ok := true
+	for i := 0; i < count-1; i++ {
+		if i%2 == 0 {
+			avail := int64(r.W) - int64(inner)
+			if avail < 2 {
+				ok = false
+				break
+			}
+			w := int32(avail / 2)
+			rem := int32(avail - int64(w))
+			if w < 1 || rem < 1 || r.H < 1 {
+				ok = false
+				break
+			}
+			rects[i] = Rect{X: r.X, Y: r.Y, W: w, H: r.H}
+			r = Rect{X: r.X + w + inner, Y: r.Y, W: rem, H: r.H}
+		} else {
+			avail := int64(r.H) - int64(inner)
+			if avail < 2 {
+				ok = false
+				break
+			}
+			h := int32(avail / 2)
+			rem := int32(avail - int64(h))
+			if h < 1 || rem < 1 || r.W < 1 {
+				ok = false
+				break
+			}
+			rects[i] = Rect{X: r.X, Y: r.Y, W: r.W, H: h}
+			r = Rect{X: r.X, Y: r.Y + h + inner, W: r.W, H: rem}
+		}
+	}
+	if ok {
+		rects[count-1] = r
+		for i := range rects {
+			if rects[i].W < 1 || rects[i].H < 1 || !usable.ContainsRect(rects[i]) {
+				ok = false
+				break
 			}
 		}
 	}
-	return rects
+	if ok {
+		return rects
+	}
+	return arrangeFibonacciFallback(usable, count, inner)
+}
+
+// arrangeFibonacciFallback degrades deterministically when fibonacci splits
+// would produce zero/negative geometry (tiny areas or huge gaps). It tiles the
+// usable area evenly along whichever axis can hold every window, falling back
+// to splitEven's 1px slots when neither axis can.
+func arrangeFibonacciFallback(usable Rect, count int, inner int32) []Rect {
+	gaps := int64(inner) * int64(count-1)
+	if int64(usable.W) >= int64(count)+gaps {
+		return splitEven(usable, count, axisX, inner)
+	}
+	if int64(usable.H) >= int64(count)+gaps {
+		return splitEven(usable, count, axisY, inner)
+	}
+	return splitEven(usable, count, axisX, inner)
 }
 
 // arrangeColumns divides the output into N equal columns.

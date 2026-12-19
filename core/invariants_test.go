@@ -501,12 +501,13 @@ func checkInvariants(m *Model) error {
 				return fmt.Errorf("tiled window %d on visible workspace %q is not visible", id, ws.Name)
 			}
 		}
-		// legacyGeometry marks the old fibonacci/columns layouts whose
-		// baseline geometry was never checked for containment or overlap
-		// (layout_test.go only enforced those for tile/monocle). Keep the
-		// strict checks for the tree/tile/overlap layouts; the floating
-		// layout must stay inside the output but intentionally overlaps.
-		legacyGeometry := ws.Layout == LayoutFibonacci || ws.Layout == LayoutColumns
+		// legacyGeometry marks the legacy columns layout whose baseline
+		// geometry is not yet checked for containment or overlap
+		// (layout_test.go only enforces strict checks on non-overlap
+		// layouts). Keep the strict checks for the tree/tile/overlap layouts;
+		// the floating layout must stay inside the output but intentionally
+		// overlaps.
+		legacyGeometry := ws.Layout == LayoutColumns
 		if !legacyGeometry {
 			for _, id := range active {
 				pi := arr.Placements[id]

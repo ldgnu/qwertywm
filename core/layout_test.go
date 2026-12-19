@@ -152,6 +152,151 @@ func TestSmartGapsSingleWindow(t *testing.T) {
 	if got[0].X != 20 || got[0].Y != 20 {
 		t.Errorf("smart gaps two windows: main = %v, want outer gap applied", got[0])
 	}
+	// The same smart-gaps rule applies to fibonacci.
+	got = ComputeLayout(LayoutFibonacci, area, 1, p)
+	if got[0] != area {
+		t.Errorf("fibonacci smart gaps single window = %v, want %v", got[0], area)
+	}
+}
+
+func checkTiledGeometry(t *testing.T, name string, area Rect, got []Rect, cover bool) {
+	t.Helper()
+	var total int64
+	for i, r := range got {
+		if r.W < 1 || r.H < 1 {
+			t.Errorf("%s: rect[%d] = %v has non-positive size", name, i, r)
+			continue
+		}
+		if !area.ContainsRect(r) {
+			t.Errorf("%s: rect[%d] = %v escapes area %v", name, i, r, area)
+		}
+		total += int64(r.W) * int64(r.H)
+		for j := i + 1; j < len(got); j++ {
+			if r.Overlaps(got[j]) {
+				t.Errorf("%s: rect[%d]=%v overlaps rect[%d]=%v", name, i, r, j, got[j])
+			}
+		}
+	}
+	if cover && total != int64(area.W)*int64(area.H) {
+		t.Errorf("%s: rects cover %d px, want %d (exact area coverage)", name, total, int64(area.W)*int64(area.H))
+	}
+}
+
+func TestFibonacciNoGapsGeometry(t *testing.T) {
+	area := Rect{X: 0, Y: 0, W: 1000, H: 600}
+	cases := []struct {
+		count int
+		want  []Rect
+	}{
+		{1, []Rect{{0, 0, 1000, 600}}},
+		{2, []Rect{
+			{0, 0, 500, 600},
+			{500, 0, 500, 600},
+		}},
+		{3, []Rect{
+			{0, 0, 500, 600},
+			{500, 0, 500, 300},
+			{500, 300, 500, 300},
+		}},
+		{4, []Rect{
+			{0, 0, 500, 600},
+			{500, 0, 500, 300},
+			{500, 300, 250, 300},
+			{750, 300, 250, 300},
+		}},
+		{5, []Rect{
+			{0, 0, 500, 600},
+			{500, 0, 500, 300},
+			{500, 300, 250, 300},
+			{750, 300, 250, 150},
+			{750, 450, 250, 150},
+		}},
+	}
+	for _, tc := range cases {
+		name := fmt.Sprintf("n=%d", tc.count)
+		got := ComputeLayout(LayoutFibonacci, area, tc.count, params())
+		if len(got) != len(tc.want) {
+			t.Fatalf("%s: got %d rects, want %d", name, len(got), len(tc.want))
+		}
+		for i := range tc.want {
+			if got[i] != tc.want[i] {
+				t.Errorf("%s: rect[%d] = %v, want %v", name, i, got[i], tc.want[i])
+			}
+		}
+		checkTiledGeometry(t, "fibonacci/"+name, area, got, true)
+	}
+}
+
+func TestFibonacciWithGapsGeometry(t *testing.T) {
+	area := Rect{X: 0, Y: 0, W: 1000, H: 600}
+	p := params(func(p *LayoutParams) {
+		p.InnerGap = 10
+		p.OuterGap = 20
+	})
+	usable := Rect{X: 20, Y: 20, W: 960, H: 560}
+	cases := []struct {
+		count int
+		want  []Rect
+	}{
+		{1, []Rect{{20, 20, 960, 560}}},
+		{2, []Rect{
+			{20, 20, 475, 560},
+			{505, 20, 475, 560},
+		}},
+		{3, []Rect{
+			{20, 20, 475, 560},
+			{505, 20, 475, 275},
+			{505, 305, 475, 275},
+		}},
+		{4, []Rect{
+			{20, 20, 475, 560},
+			{505, 20, 475, 275},
+			{505, 305, 232, 275},
+			{747, 305, 233, 275},
+		}},
+		{5, []Rect{
+			{20, 20, 475, 560},
+			{505, 20, 475, 275},
+			{505, 305, 232, 275},
+			{747, 305, 233, 132},
+			{747, 447, 233, 133},
+		}},
+	}
+	for _, tc := range cases {
+		name := fmt.Sprintf("n=%d", tc.count)
+		got := ComputeLayout(LayoutFibonacci, area, tc.count, p)
+		if len(got) != len(tc.want) {
+			t.Fatalf("%s: got %d rects, want %d", name, len(got), len(tc.want))
+		}
+		for i := range tc.want {
+			if got[i] != tc.want[i] {
+				t.Errorf("%s: rect[%d] = %v, want %v", name, i, got[i], tc.want[i])
+			}
+		}
+		checkTiledGeometry(t, "fibonacci-gaps/"+name, usable, got, false)
+	}
+}
+
+func TestFibonacciDegenerateGeometry(t *testing.T) {
+	// Tiny usable area with gaps that cannot be honored: geometry must
+	// degrade deterministically to positive, contained, non-overlapping rects.
+	area := Rect{X: 5, Y: 5, W: 40, H: 40}
+	p := params(func(p *LayoutParams) {
+		p.InnerGap = 10
+		p.OuterGap = 5
+	})
+	usable := Rect{X: 10, Y: 10, W: 30, H: 30}
+	got := ComputeLayout(LayoutFibonacci, area, 10, p)
+	if len(got) != 10 {
+		t.Fatalf("got %d rects, want 10", len(got))
+	}
+	checkTiledGeometry(t, "fibonacci-degenerate", usable, got, false)
+	again := ComputeLayout(LayoutFibonacci, area, 10, p)
+	for i := range got {
+		if got[i] != again[i] {
+			t.Errorf("degenerate fibonacci non-deterministic at %d: %v vs %v", i, got[i], again[i])
+		}
+	}
 }
 
 func TestMonocle(t *testing.T) {
@@ -192,7 +337,7 @@ func TestLayoutInvariants(t *testing.T) {
 		{0, 0, 100, 100},
 		{0, 0, 30, 30}, // pathologically small
 	}
-	for _, layout := range []LayoutName{LayoutTile, LayoutMonocle} {
+	for _, layout := range []LayoutName{LayoutTile, LayoutMonocle, LayoutFibonacci} {
 		for _, area := range areas {
 			for count := 1; count <= 10; count++ {
 				for _, ratio := range []float64{0.1, 0.5, 0.9} {
@@ -232,7 +377,7 @@ func checkLayoutInvariants(t *testing.T, layout LayoutName, area Rect, count int
 		}
 	}
 	// Tiled windows must not overlap (monocle windows intentionally do).
-	if layout == LayoutTile && area.W >= int32(count)*2 && area.H >= int32(count)*2 {
+	if layout != LayoutMonocle && area.W >= int32(count)*2 && area.H >= int32(count)*2 {
 		for i := range got {
 			for j := i + 1; j < len(got); j++ {
 				if got[i].Overlaps(got[j]) {

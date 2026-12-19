@@ -20,7 +20,8 @@ qwertywmctl set focus-follows-cursor on
 qwertywmctl set xcursor-theme Bibata-Modern-Ice 24
 qwertywmctl workspace-mode independent
 qwertywmctl keyboard-layout -model pc105 -variant deadtilde latam
-qwertywmctl set default-layout fibonacci
+# Default layout: splith (i3/sway-like split tree).
+qwertywmctl set default-layout splith
 
 # ── Terminal y apps TUI ──
 qwertywmctl bind $mod+Return spawn $terminal
@@ -106,7 +107,7 @@ qwertywmctl bind $mod+Ctrl+Right resize grow width 10 px
 qwertywmctl bind $mod+s layout stacking
 qwertywmctl bind $mod+t layout tabbed
 qwertywmctl bind $mod+v layout toggle split
-qwertywmctl bind $mod+space layout toggle stacking tabbed splith splitv
+qwertywmctl bind $mod+space layout toggle fibonacci splith splitv floating columns stacking tabbed monocle
 
 # Foco de contenedor
 qwertywmctl bind $mod+a focus parent
