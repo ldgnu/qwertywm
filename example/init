@@ -59,6 +59,8 @@ weirctl workspace-mode independent
 # ---------------------------------------------------------------------------
 # Focus follows the mouse pointer instead of requiring a click.
 # weirctl set focus-follows-cursor on
+# Session persistence/restore is opt-in (helper daemon + restore command):
+# weirctl set session-restore on
 
 # Keyboard layouts. Requires xkbcli (libxkbcommon-tools) on PATH. The
 # -device glob targets specific keyboards by name; run "weirctl list-inputs"

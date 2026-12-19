@@ -471,3 +471,33 @@ func TestNoOutputsIsNotFatal(t *testing.T) {
 		t.Errorf("window not visible after an output appeared")
 	}
 }
+
+func TestWindowPIDIdentifierAndSessionRestoreSetting(t *testing.T) {
+	m := twoOutputs()
+	m.WindowAdded(10)
+	m.WindowPID(10, 4321)
+	m.WindowIdentifier(10, "win-abc")
+	run(t, m, "set", "session-restore", "on")
+	snap := m.Snapshot()
+	if !snap.Settings.SessionRestore {
+		t.Error("settings.session_restore = false, want true")
+	}
+	if len(snap.Windows) != 1 || snap.Windows[0].PID != 4321 || snap.Windows[0].Identifier != "win-abc" {
+		t.Errorf("window snapshot pid/identifier = %+v", snap.Windows)
+	}
+	out := run(t, m, "get", "settings")
+	if !strings.Contains(out, `"session_restore": true`) {
+		t.Errorf("get settings missing session_restore: %s", out)
+	}
+	if _, err := m.Dispatch([]string{"set", "session-restore", "maybe"}); err == nil {
+		t.Error("invalid session-restore value accepted")
+	}
+	run(t, m, "set", "session-restore", "off")
+	if m.Snapshot().Settings.SessionRestore {
+		t.Error("session_restore still true after set off")
+	}
+	if m.WindowPID(999, 1); m.Windows[999] != nil {
+		t.Error("WindowPID invented unknown window")
+	}
+	m.WindowIdentifier(999, "x") // must not panic
+}

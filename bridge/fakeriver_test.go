@@ -65,6 +65,8 @@ const (
 	winEvAppID          = 3
 	winEvTitle          = 4
 	winEvParent         = 5
+	winEvUnreliablePid  = 15
+	winEvIdentifier     = 17
 
 	// river_node_v1
 	nodeReqDestroy     = 0
@@ -461,6 +463,20 @@ func (f *fakeRiver) addWindow() uint32 {
 	e.PutUint(id)
 	f.server.Send(f.wmID, wmEvWindow, e)
 	return id
+}
+
+// windowPID sends the unreliable_pid event for a window.
+func (f *fakeRiver) windowPID(id uint32, pid int32) {
+	e := &wire.Encoder{}
+	e.PutInt(pid)
+	f.server.Send(id, winEvUnreliablePid, e)
+}
+
+// windowIdentifier sends the identifier event for a window.
+func (f *fakeRiver) windowIdentifier(id uint32, ident string) {
+	e := &wire.Encoder{}
+	e.PutString(ident)
+	f.server.Send(id, winEvIdentifier, e)
 }
 
 // closeWindow sends the closed event for a window.

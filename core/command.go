@@ -808,7 +808,8 @@ appearance:
   xcursor-theme <name> [size]
 
 behavior:
-  focus-follows-cursor on|off`
+  focus-follows-cursor on|off
+  session-restore on|off            persist/restore the window session (default off)`
 
 // applyParams mutates the layout parameters everywhere an absolute set
 // should reach: the default for new workspaces and every existing
@@ -957,6 +958,11 @@ func cmdSet(m *Model, args []string) (string, error) {
 			return "", cmdErrf("usage: set focus-follows-cursor on|off")
 		}
 		m.FocusFollowsCursor = vals[0] == "on"
+	case "session-restore":
+		if len(vals) != 1 || (vals[0] != "on" && vals[0] != "off") {
+			return "", cmdErrf("usage: set session-restore on|off")
+		}
+		m.SessionRestore = vals[0] == "on"
 	case "xcursor-theme":
 		if len(vals) < 1 || len(vals) > 2 {
 			return "", cmdErrf("usage: set xcursor-theme <name> [size]")

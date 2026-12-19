@@ -105,6 +105,38 @@ func TestParseOutputsAndState(t *testing.T) {
 	}
 }
 
+func TestParseStateWindowsSettingsAndParams(t *testing.T) {
+	st := ParseState([]byte(`{
+		"mode":"independent",
+		"focused_output":"HDMI-A-1",
+		"settings":{"focus_follows_cursor":true,"session_restore":true},
+		"outputs":[{"name":"HDMI-A-1","workspace":"2"}],
+		"workspaces":[{"name":"2","output":"HDMI-A-1","visible":true,"layout":"fibonacci",
+			"params":{"main_ratio":0.6,"main_count":2,"main_location":"right"},
+			"windows":[1,2]}],
+		"windows":[
+			{"id":1,"app_id":"kitty","title":"x","workspace":"2","floating":true,
+			 "rect":{"x":1},"x":10,"y":20,"width":300,"height":200,
+			 "fullscreen":false,"parent":0,"focused":true,"pid":4321,"identifier":"abc"}
+		]
+	}`))
+	if !st.Settings.SessionRestore {
+		t.Error("session_restore not parsed")
+	}
+	if len(st.Windows) != 1 {
+		t.Fatalf("windows = %+v", st.Windows)
+	}
+	w := st.Windows[0]
+	if w.ID != 1 || w.AppID != "kitty" || w.Workspace != "2" || !w.Floating || !w.Focused ||
+		w.PID != 4321 || w.Identifier != "abc" || w.Width != 300 || w.Height != 200 {
+		t.Errorf("window = %+v", w)
+	}
+	ws := st.Workspaces[0]
+	if ws.Params.MainRatio != 0.6 || ws.Params.MainCount != 2 || ws.Params.MainLocation != "right" {
+		t.Errorf("params = %+v", ws.Params)
+	}
+}
+
 func TestCurrentLayout(t *testing.T) {
 	st := State{
 		FocusedOutput: "HDMI-A-1",

@@ -17,11 +17,13 @@ type State struct {
 	Settings      Settings    `json:"settings"`
 	Outputs       []Output    `json:"outputs"`
 	Workspaces    []Workspace `json:"workspaces"`
+	Windows       []Window    `json:"windows"`
 }
 
 // Settings holds the snapshot settings the helper cares about.
 type Settings struct {
 	FocusFollowsCursor bool `json:"focus_follows_cursor"`
+	SessionRestore     bool `json:"session_restore"`
 }
 
 // Output mirrors the relevant fields of core.OutputSnapshot.
@@ -37,11 +39,40 @@ type Output struct {
 
 // Workspace mirrors the relevant fields of core.WorkspaceSnapshot.
 type Workspace struct {
-	Name    string            `json:"name"`
-	Output  string            `json:"output,omitempty"`
-	Visible bool              `json:"visible"`
-	Layout  string            `json:"layout"`
-	Windows []json.RawMessage `json:"windows"`
+	Name    string       `json:"name"`
+	Output  string       `json:"output,omitempty"`
+	Visible bool         `json:"visible"`
+	Layout  string       `json:"layout"`
+	Params  LayoutParams `json:"params"`
+	Windows []uint64     `json:"windows"`
+}
+
+// LayoutParams mirrors the workspace layout parameters in the snapshot.
+type LayoutParams struct {
+	MainRatio    float64 `json:"main_ratio,omitempty"`
+	MainCount    int     `json:"main_count,omitempty"`
+	MainLocation string  `json:"main_location,omitempty"`
+	InnerGap     int32   `json:"inner_gap,omitempty"`
+	OuterGap     int32   `json:"outer_gap,omitempty"`
+	SmartGaps    bool    `json:"smart_gaps,omitempty"`
+}
+
+// Window mirrors the relevant fields of core.WindowSnapshot.
+type Window struct {
+	ID         uint64 `json:"id"`
+	AppID      string `json:"app_id,omitempty"`
+	Title      string `json:"title,omitempty"`
+	Workspace  string `json:"workspace"`
+	Floating   bool   `json:"floating,omitempty"`
+	Fullscreen bool   `json:"fullscreen,omitempty"`
+	Parent     uint64 `json:"parent,omitempty"`
+	X          int    `json:"x"`
+	Y          int    `json:"y"`
+	Width      int    `json:"width"`
+	Height     int    `json:"height"`
+	Focused    bool   `json:"focused"`
+	PID        int    `json:"pid,omitempty"`
+	Identifier string `json:"identifier,omitempty"`
 }
 
 // ParseState decodes a raw qwertywm state snapshot. Invalid or null JSON

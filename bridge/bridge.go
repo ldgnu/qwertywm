@@ -364,6 +364,8 @@ func (b *Bridge) addWindow(w *river.WindowV1) {
 	}
 	w.OnAppId = func(appID string) { b.model.WindowAppID(ws.id, appID) }
 	w.OnTitle = func(title string) { b.model.WindowTitle(ws.id, title) }
+	w.OnUnreliablePid = func(pid int32) { b.model.WindowPID(ws.id, int(pid)) }
+	w.OnIdentifier = func(ident string) { b.model.WindowIdentifier(ws.id, ident) }
 	w.OnParent = func(parent *river.WindowV1) {
 		b.model.WindowParent(ws.id, b.idForProxy(parent))
 	}

@@ -30,6 +30,7 @@ type SettingsSnapshot struct {
 	BorderColorUrgent    string     `json:"border_color_urgent"`
 	SmartBorders         bool       `json:"smart_borders"`
 	FocusFollowsCursor   bool       `json:"focus_follows_cursor"`
+	SessionRestore       bool       `json:"session_restore"`
 	DefaultLayout        LayoutName `json:"default_layout"`
 	XcursorTheme         string     `json:"xcursor_theme,omitempty"`
 	XcursorSize          uint32     `json:"xcursor_size,omitempty"`
@@ -137,10 +138,12 @@ type WindowSnapshot struct {
 	// ActualWidth/Height are the dimensions the client most recently
 	// reported, which may differ from the assigned Width/Height (terminal
 	// cell snapping, fixed-size windows). Zero until first reported.
-	ActualWidth  int32 `json:"actual_width,omitempty"`
-	ActualHeight int32 `json:"actual_height,omitempty"`
-	Visible      bool  `json:"visible"`
-	Focused      bool  `json:"focused"`
+	ActualWidth  int32  `json:"actual_width,omitempty"`
+	ActualHeight int32  `json:"actual_height,omitempty"`
+	Visible      bool   `json:"visible"`
+	Focused      bool   `json:"focused"`
+	PID          int    `json:"pid,omitempty"`
+	Identifier   string `json:"identifier,omitempty"`
 }
 
 // colorString renders a color the same way the set command accepts it.
@@ -162,6 +165,7 @@ func (m *Model) Snapshot() Snapshot {
 			BorderColorUrgent:    colorString(m.Borders.UrgentColor),
 			SmartBorders:         m.Borders.SmartBorders,
 			FocusFollowsCursor:   m.FocusFollowsCursor,
+			SessionRestore:       m.SessionRestore,
 			DefaultLayout:        m.defaultLayout(),
 			XcursorTheme:         m.XcursorTheme,
 			XcursorSize:          m.XcursorSize,
@@ -252,6 +256,8 @@ func (m *Model) Snapshot() Snapshot {
 			ActualHeight: w.ActualH,
 			Visible:      p.Visible,
 			Focused:      p.Focused,
+			PID:          w.PID,
+			Identifier:   w.Identifier,
 		})
 	}
 

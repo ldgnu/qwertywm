@@ -18,7 +18,7 @@ func TestSetUsageListsEveryOption(t *testing.T) {
 		"default-layout",
 		"border-width", "border-color-focused", "border-color-unfocused",
 		"border-color-urgent", "smart-borders", "focus-follows-cursor",
-		"xcursor-theme",
+		"xcursor-theme", "session-restore",
 	} {
 		if !strings.Contains(err.Error(), opt) {
 			t.Errorf("set usage does not mention %q", opt)

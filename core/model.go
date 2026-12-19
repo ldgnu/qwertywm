@@ -62,6 +62,12 @@ type Window struct {
 	// Zero until the first dimensions event arrives.
 	ActualW, ActualH int32
 
+	// PID is the compositor-reported creator process ID (unreliable), and
+	// Identifier is the compositor's unique per-session window identifier.
+	// Both are informational (session restore / scripting).
+	PID        int
+	Identifier string
+
 	// pendingFloatCenter marks a floating window that has not yet been
 	// positioned: once its actual dimensions arrive it is centered on its
 	// output. This makes self-sizing dialogs appear centered.
@@ -210,6 +216,10 @@ type Model struct {
 	// FocusFollowsCursor moves keyboard focus to the window under the
 	// pointer as it moves, rather than only on click.
 	FocusFollowsCursor bool
+
+	// SessionRestore enables the helper's session persistence/restore
+	// opt-in. Default off.
+	SessionRestore bool
 
 	// XcursorTheme and XcursorSize configure the pointer cursor. Empty
 	// theme means the compositor default.
@@ -862,6 +872,22 @@ func (m *Model) WindowTitle(id WindowID, title string) {
 	if w, ok := m.Windows[id]; ok && w.Title != title {
 		w.Title = title
 		m.applyRules(w)
+		m.markChanged()
+	}
+}
+
+// WindowPID records the compositor-reported creator PID for the window.
+func (m *Model) WindowPID(id WindowID, pid int) {
+	if w, ok := m.Windows[id]; ok && w.PID != pid {
+		w.PID = pid
+		m.markChanged()
+	}
+}
+
+// WindowIdentifier records the compositor's unique identifier for the window.
+func (m *Model) WindowIdentifier(id WindowID, identifier string) {
+	if w, ok := m.Windows[id]; ok && w.Identifier != identifier {
+		w.Identifier = identifier
 		m.markChanged()
 	}
 }

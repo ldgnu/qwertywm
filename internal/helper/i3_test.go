@@ -73,11 +73,11 @@ func sampleTreeState() *State {
 			{Name: "DP-3", X: 1920, Y: 0, Width: 1920, Height: 1080, Workspace: "11"},
 		},
 		Workspaces: []Workspace{
-			{Name: "1", Layout: "splith", Windows: []json.RawMessage{[]byte("1"), []byte("2")}},
+			{Name: "1", Layout: "splith", Windows: []uint64{1, 2}},
 			{Name: "2", Layout: "fibonacci"},
 			{Name: "3", Layout: "splith"},
-			{Name: "11", Layout: "tabbed", Windows: []json.RawMessage{[]byte("3")}},
-			{Name: "15", Layout: "splith", Windows: []json.RawMessage{[]byte("4"), []byte("5"), []byte("6")}},
+			{Name: "11", Layout: "tabbed", Windows: []uint64{3}},
+			{Name: "15", Layout: "splith", Windows: []uint64{4, 5, 6}},
 		},
 	}
 }

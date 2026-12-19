@@ -355,3 +355,22 @@ func objectArg(t *testing.T, r request) uint32 {
 	}
 	return id
 }
+
+func TestWindowPIDAndIdentifierEventsReachSnapshot(t *testing.T) {
+	f, b := newFakeRiver(t)
+	f.addOutput(0, 0, 1920, 1080)
+	f.addSeat()
+	winID := f.addWindow()
+	f.manageCycle()
+	f.windowPID(winID, 4321)
+	f.windowIdentifier(winID, "win-abc123")
+	f.manageCycle()
+
+	snap := b.Model().Snapshot()
+	if len(snap.Windows) != 1 {
+		t.Fatalf("got %d windows", len(snap.Windows))
+	}
+	if got := snap.Windows[0]; got.PID != 4321 || got.Identifier != "win-abc123" {
+		t.Errorf("window pid/identifier = %d/%q, want 4321/win-abc123", got.PID, got.Identifier)
+	}
+}
