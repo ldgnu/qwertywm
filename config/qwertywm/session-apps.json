@@ -1,0 +1,14 @@
+{
+  "apps": {
+    "kitty": ["kitty"],
+    "org.mozilla.zen": ["zen"],
+    "mpv": ["mpv"]
+  },
+  "deny": [
+    "qwertywm-helper",
+    "XWayland",
+    "gcr-prompter",
+    "swaylock",
+    "mako"
+  ]
+}
