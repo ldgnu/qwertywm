@@ -134,6 +134,47 @@ func TestInitRestoreOrderAndGuards(t *testing.T) {
 	}
 }
 
+func TestConfigQviendoSourceGuarded(t *testing.T) {
+	cfg := readRepoFile(t, "config/qwertywm/config")
+
+	// El source de qviendo.conf debe estar guardado por [ -r ... ]: si el
+	// archivo no existe, /bin/sh aborta el script no interactivo en el `.` y
+	// todo el init que sigue (workspaces, restore, daemon, bar, etc.) nunca
+	// corre.
+	src := `. "$HOME/.config/qwertywm/qviendo.conf"`
+	mustIndex(t, cfg, src)
+
+	guard := `[ -r "$HOME/.config/qwertywm/qviendo.conf" ]`
+	if !strings.Contains(cfg, guard) {
+		t.Fatal("config/qwertywm/config: falta guarda [ -r ... ] para qviendo.conf")
+	}
+
+	// Cada línea que haga source de qviendo.conf debe estar en una línea con
+	// guarda (&& / ||) o dentro de un bloque if ... then con [ -r ... ].
+	lines := strings.Split(cfg, "\n")
+	inIf := false
+	for i, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.HasPrefix(line, "if ") && strings.Contains(line, guard) {
+			inIf = true
+			continue
+		}
+		if inIf && line == "fi" {
+			inIf = false
+			continue
+		}
+		if strings.Contains(line, "qviendo.conf") && (strings.HasPrefix(line, ". ") || strings.Contains(line, ". \"$HOME/.config/qwertywm/qviendo.conf\"")) {
+			guarded := inIf || strings.Contains(line, guard)
+			if !guarded {
+				t.Errorf("config/qwertywm/config:%d: source de qviendo.conf sin guarda: %q", i+1, line)
+			}
+		}
+	}
+}
+
 func TestConfigEnablesSessionRestoreAndAppsExample(t *testing.T) {
 	cfg := readRepoFile(t, "config/qwertywm/config")
 	if !strings.Contains(cfg, "qwertywmctl set session-restore on") {

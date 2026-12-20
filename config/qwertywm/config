@@ -193,4 +193,7 @@ qwertywmctl bind-pointer $mod+Left move
 qwertywmctl bind-pointer $mod+Right resize
 
 # qviendo (computer use) — generado desde repo qviendo
-. "$HOME/.config/qwertywm/qviendo.conf"
+# Guardado: si falta el archivo, no abortar el resto del init.
+if [ -r "$HOME/.config/qwertywm/qviendo.conf" ]; then
+  . "$HOME/.config/qwertywm/qviendo.conf"
+fi
