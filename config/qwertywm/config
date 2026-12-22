@@ -1,4 +1,11 @@
 # qwertywm — config para Javi (port de ~/.config/sway/config, dic 2026)
+#
+# Hot-reload: los cambios en este archivo se aplican solos al guardar (watcher
+# inotify con debounce ~200 ms; fallback a polling). Cada recarga resetea el
+# estado derivado de la config (binds, pointer-binds, reglas, layout params y
+# settings visuales/behavior) y re-sourcea este archivo; las ventanas,
+# workspaces y layouts actuales se preservan. Recarga manual: Super+Shift+c.
+# Un binario nuevo de qwertywm requiere Super+Shift+r (restart).
 mod=Super
 alt=Alt
 terminal=kitty

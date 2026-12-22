@@ -180,16 +180,17 @@ func (b *Bridge) drainSideEffects() {
 
 // spawn runs a shell command as a detached child. The child inherits
 // weir's environment (including WAYLAND_DISPLAY) but not its stdio.
-func (b *Bridge) spawn(line string) {
+func (b *Bridge) spawn(line string) error {
 	cmd := exec.Command("/bin/sh", "-c", line)
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
 		b.log.Warn("spawn failed", "command", line, "err", err)
-		return
+		return err
 	}
 	b.log.Debug("spawned", "command", line, "pid", cmd.Process.Pid)
 	// Reap the child when it exits so it does not become a zombie.
 	go cmd.Wait()
+	return nil
 }
