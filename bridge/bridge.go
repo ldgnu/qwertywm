@@ -899,7 +899,9 @@ func (b *Bridge) runCommand(args []string) (string, error) {
 	// reload-config is handled by the bridge, not the core model, because
 	// it knows the config file path and sourcing requires a shell.
 	if len(args) == 1 && args[0] == "reload-config" && b.ConfigPath != "" {
-		b.spawn(". " + b.ConfigPath)
+		if err := b.reloadConfig(); err != nil {
+			return "", err
+		}
 		return "reloaded", nil
 	}
 	out, err := b.model.Dispatch(args)

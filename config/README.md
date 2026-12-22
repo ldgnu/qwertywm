@@ -16,6 +16,26 @@ este mapeo:
 Los ejecutables de `config/bin/` deben quedar con permiso de ejecución
 (`chmod +x`), al igual que `~/.config/river/init`.
 
+## Hot-reload de la config
+
+qwertywm vigila `~/.config/qwertywm/config` (inotify sobre el directorio, con
+debounce de ~200 ms y fallback a polling si inotify no está disponible) y
+cuando guardás el archivo re-sourcea la config automáticamente, sin esperar
+nada. Los guardados atómicos de editores (escribir un temporal y renombrarlo)
+también se detectan.
+
+Cada recarga es **completa**: antes de re-sourcear se resetea todo lo que sale
+de la config (bindings, pointer-bindings, reglas de ventanas, keyboard-layout,
+input, gaps/main-*, bordes, focus-follows-cursor, xcursor, workspace-mode), así
+que los binds/reglas/settings que borrás del archivo desaparecen de verdad. Las
+ventanas, los workspaces y sus layouts actuales se preservan, igual que el
+`default-layout` vigente (para no retargetear workspaces al recargar).
+
+- Si la config tiene un error de sintaxis, la recarga se aborta y se mantiene
+  la config anterior (se loguea el error en el log de qwertywm).
+- `Super+Shift+c` (o `qwertywmctl reload-config`) fuerza una recarga manual.
+- Un binario nuevo de qwertywm necesita `Super+Shift+r` (restart).
+
 ## Arranque de la sesión
 
 La sesión se inicia con `config/bin/start-qwertywm`, que prepara el entorno

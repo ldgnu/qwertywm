@@ -17,7 +17,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"time"
 
 	"qwertywm/bridge"
 	"qwertywm/core"
@@ -121,13 +120,18 @@ func run(logger *slog.Logger, socketOverride, configPath string) error {
 	}
 
 	// Source the config on startup so it is applied even without the
-	// session init script, and start watching it for hot-reload.
+	// session init script, and start watching it for hot-reload (inotify
+	// with polling fallback; see watch.go).
 	if configPath != "" {
 		// Queue initial config source via the reload-config command.
 		reply := make(chan bridge.CommandResult, 1)
 		cmds <- bridge.Command{Args: []string{"reload-config"}, Reply: reply}
 		go func() {
-			<-reply
+			res := <-reply
+			if res.Err != nil {
+				logger.Warn("initial config load failed", "path", configPath, "err", res.Err)
+				return
+			}
 			logger.Info("config loaded", "path", configPath)
 		}()
 		go watchConfigFile(configPath, cmds, logger)
@@ -135,29 +139,4 @@ func run(logger *slog.Logger, socketOverride, configPath string) error {
 
 	logger.Info("weir started", "version", version)
 	return b.Run(cmds)
-}
-
-// watchConfigFile polls the config file every 2 seconds and sends a
-// reload-config command to the bridge when its mtime changes.
-func watchConfigFile(path string, cmds chan<- bridge.Command, log *slog.Logger) {
-	var lastMod time.Time
-	for {
-		fi, err := os.Stat(path)
-		if err != nil {
-			if os.IsNotExist(err) && !lastMod.IsZero() {
-				// Config deleted; forget mtime so creation triggers reload.
-				lastMod = time.Time{}
-			}
-			time.Sleep(2 * time.Second)
-			continue
-		}
-		if fi.ModTime().After(lastMod) {
-			lastMod = fi.ModTime()
-			reply := make(chan bridge.CommandResult, 1)
-			cmds <- bridge.Command{Args: []string{"reload-config"}, Reply: reply}
-			<-reply
-			log.Debug("config reloaded", "path", path)
-		}
-		time.Sleep(2 * time.Second)
-	}
 }

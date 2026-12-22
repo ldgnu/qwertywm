@@ -159,6 +159,12 @@ qwertywmctl focus-output DP-1 && qwertywmctl view 11
 
 ### Config de qwertywm (`~/.config/qwertywm/config`)
 
+La config se recarga sola al guardar (hot-reload con inotify, debounce ~200 ms,
+fallback a polling): cada recarga resetea binds/reglas/settings derivados de la
+config y la re-sourcea, preservando ventanas, workspaces y layouts actuales.
+`Super+Shift+c` / `qwertywmctl reload-config` recarga a mano; un binario nuevo
+requiere `Super+Shift+r` (restart).
+
 Ejemplo completo con binds, apariencia y reglas flotantes:
 
 ```sh
