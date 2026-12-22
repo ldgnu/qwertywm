@@ -14,6 +14,7 @@ import (
 type State struct {
 	Mode          string      `json:"mode,omitempty"`
 	FocusedOutput string      `json:"focused_output,omitempty"`
+	FocusedWindow uint64      `json:"focused_window,omitempty"`
 	Settings      Settings    `json:"settings"`
 	Outputs       []Output    `json:"outputs"`
 	Workspaces    []Workspace `json:"workspaces"`
@@ -39,12 +40,14 @@ type Output struct {
 
 // Workspace mirrors the relevant fields of core.WorkspaceSnapshot.
 type Workspace struct {
-	Name    string       `json:"name"`
-	Output  string       `json:"output,omitempty"`
-	Visible bool         `json:"visible"`
-	Layout  string       `json:"layout"`
-	Params  LayoutParams `json:"params"`
-	Windows []uint64     `json:"windows"`
+	Name          string       `json:"name"`
+	Output        string       `json:"output,omitempty"`
+	Visible       bool         `json:"visible"`
+	Layout        string       `json:"layout"`
+	Params        LayoutParams `json:"params"`
+	Windows       []uint64     `json:"windows"`
+	Focus         int          `json:"focus,omitempty"`
+	FocusedWindow uint64       `json:"focused_window,omitempty"`
 }
 
 // LayoutParams mirrors the workspace layout parameters in the snapshot.
@@ -57,22 +60,31 @@ type LayoutParams struct {
 	SmartGaps    bool    `json:"smart_gaps,omitempty"`
 }
 
+// WindowRect mirrors core.RectSnapshot for the floating rect.
+type WindowRect struct {
+	X      int `json:"x"`
+	Y      int `json:"y"`
+	Width  int `json:"width"`
+	Height int `json:"height"`
+}
+
 // Window mirrors the relevant fields of core.WindowSnapshot.
 type Window struct {
-	ID         uint64 `json:"id"`
-	AppID      string `json:"app_id,omitempty"`
-	Title      string `json:"title,omitempty"`
-	Workspace  string `json:"workspace"`
-	Floating   bool   `json:"floating,omitempty"`
-	Fullscreen bool   `json:"fullscreen,omitempty"`
-	Parent     uint64 `json:"parent,omitempty"`
-	X          int    `json:"x"`
-	Y          int    `json:"y"`
-	Width      int    `json:"width"`
-	Height     int    `json:"height"`
-	Focused    bool   `json:"focused"`
-	PID        int    `json:"pid,omitempty"`
-	Identifier string `json:"identifier,omitempty"`
+	ID         uint64      `json:"id"`
+	AppID      string      `json:"app_id,omitempty"`
+	Title      string      `json:"title,omitempty"`
+	Workspace  string      `json:"workspace"`
+	Floating   bool        `json:"floating,omitempty"`
+	Fullscreen bool        `json:"fullscreen,omitempty"`
+	Parent     uint64      `json:"parent,omitempty"`
+	X          int         `json:"x"`
+	Y          int         `json:"y"`
+	Width      int         `json:"width"`
+	Height     int         `json:"height"`
+	FloatRect  *WindowRect `json:"float_rect,omitempty"`
+	Focused    bool        `json:"focused"`
+	PID        int         `json:"pid,omitempty"`
+	Identifier string      `json:"identifier,omitempty"`
 }
 
 // ParseState decodes a raw qwertywm state snapshot. Invalid or null JSON

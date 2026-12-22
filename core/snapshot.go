@@ -135,6 +135,11 @@ type WindowSnapshot struct {
 	Y         int32    `json:"y"`
 	Width     int32    `json:"width"`
 	Height    int32    `json:"height"`
+	// FloatRect is the stored floating geometry (independent of fullscreen
+	// placement), present for floating windows with an explicit rect. X/Y/
+	// Width/Height above are the computed arrangement rect, which for a
+	// fullscreen window is the output rect.
+	FloatRect *RectSnapshot `json:"float_rect,omitempty"`
 	// ActualWidth/Height are the dimensions the client most recently
 	// reported, which may differ from the assigned Width/Height (terminal
 	// cell snapping, fixed-size windows). Zero until first reported.
@@ -235,6 +240,15 @@ func (m *Model) Snapshot() Snapshot {
 				}
 			}
 		}
+		var floatRect *RectSnapshot
+		if w.Floating && !w.FloatRect.Empty() {
+			floatRect = &RectSnapshot{
+				X:      w.FloatRect.X,
+				Y:      w.FloatRect.Y,
+				Width:  w.FloatRect.W,
+				Height: w.FloatRect.H,
+			}
+		}
 		s.Windows = append(s.Windows, WindowSnapshot{
 			ID:           id,
 			AppID:        w.AppID,
@@ -252,6 +266,7 @@ func (m *Model) Snapshot() Snapshot {
 			Y:            p.Rect.Y,
 			Width:        p.Rect.W,
 			Height:       p.Rect.H,
+			FloatRect:    floatRect,
 			ActualWidth:  w.ActualW,
 			ActualHeight: w.ActualH,
 			Visible:      p.Visible,

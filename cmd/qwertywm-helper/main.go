@@ -45,6 +45,8 @@ func main() {
 		os.Exit(runMonitors(args))
 	case "session":
 		os.Exit(runSession(args))
+	case "restart":
+		os.Exit(helper.RunRestart(args))
 	default:
 		printUsage()
 		os.Exit(2)
@@ -57,7 +59,8 @@ func printUsage() {
   layout [--stream|--watch|--cycle]  waybar layout indicator / cycler
   ws view|send|move <1-20> | ws cycle next|prev
   monitors apply|list
-  session save|show|clear|restore [--timeout 3s] [--dry-run] [--force]`)
+  session save|show|clear|restore [--timeout 3s] [--dry-run] [--force]
+  restart [--timeout 5s]          hot-restart qwertywm preserving windows`)
 }
 
 func runDaemon() int {

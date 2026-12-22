@@ -113,3 +113,34 @@ con el `cwd` guardado (o `$HOME` si no existe).
 
 Limitaciones v1: no se restaura estado interno de apps (pestañas, buffers,
 scrollback), ni el árbol exacto de splits/pesos, ni apps XWayland.
+
+## Reinicio rápido del WM (issue #20)
+
+`Super+Shift+r` ejecuta `qwertywm-helper restart` (en
+`config/qwertywm/config`), que reinicia el proceso `qwertywm` cargando el
+binario instalado sin relogear ni reiniciar waybar/helper daemon. Las ventanas
+siguen vivas en river y el WM nuevo las adopta; el comando reaplica los
+workspaces visibles por output, layouts/params, ventanas ocultas, floating con
+su rect, fullscreen y foco usando `restore-workspace`/`restore-window` y
+correlacionando cada ventana por su `identifier` de river v4 (fallback
+`app_id`+título/PID). `Super+Shift+c` sigue siendo `qwertywmctl reload-config`.
+
+Detalles:
+
+- Toma el snapshot con `get state`, lo guarda temporalmente en
+  `$XDG_RUNTIME_DIR/qwertywm-restart-<pid>.json` (`0600`, se borra al terminar),
+  mata el `qwertywm` de esta sesión (`SIGTERM`, `SIGKILL` tras 2 s), lanza el
+  binario nuevo desacoplado (`QWERTYWM_BIN`, `/usr/local/bin/qwertywm`,
+  `PATH` o el binario viejo como fallback) con `-config`, y espera el socket
+  (hasta 3 s) y las ventanas (hasta `--timeout`, default 5 s).
+- Usa flock en `$XDG_RUNTIME_DIR/qwertywm-restart.lock` para evitar reinicios
+  concurrentes y mantiene el lock de restore (`qwertywm-restore.lock`) durante
+  el proceso para que el daemon postergue `session.json` hasta tener estado
+  consistente.
+- Log/summary en `~/.cache/qwertywm/restart.log` y stdout
+  (`restart ok: ventanas restauradas N/M en Xms`); el log del WM nuevo va a
+  `~/.cache/qwertywm/qwertywm.log`. Si algo falla intenta el binario de respaldo,
+  avisa con `notify-send` si está disponible y sale con error legible.
+- Overrides útiles: `QWERTYWM_BIN`, `QWERTYWM_CONFIG`, `QWERTYWM_RESTART_LOG`,
+  `QWERTYWM_LOG`, `QWERTYWM_RESTART_LOCK`, `QWERTYWM_RESTART_SNAPSHOT` y
+  `QWERTYWM_RESTORE_LOCK`.

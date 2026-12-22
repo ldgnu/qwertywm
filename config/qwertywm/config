@@ -79,7 +79,9 @@ qwertywmctl bind $mod+Escape spawn $bin/sway-power
 qwertywmctl bind $mod+Ctrl+Escape spawn swaylock -f -c 000000
 qwertywmctl bind $mod+Shift+Escape spawn $bin/sway-awake toggle
 qwertywmctl bind $mod+Shift+c spawn qwertywmctl reload-config
-qwertywmctl bind $mod+Shift+r spawn qwertywmctl reload-config
+# Super+Shift+r reinicia el WM (carga el binario qwertywm instalado) preservando
+# ventanas/workspaces/layouts/floating/fullscreen/foco; no reinicia waybar/daemon.
+qwertywmctl bind $mod+Shift+r spawn qwertywm-helper restart
 qwertywmctl bind $mod+q close
 
 # ── Foco / layout / ventanas (sway-like tiling) ──
