@@ -399,7 +399,7 @@ func (b *Bridge) addWindow(w *river.WindowV1) {
 		if seat != b.seat || seat == nil {
 			return
 		}
-		if b.model.StartPointerOp(ws.id, core.PointerActionMove) {
+		if b.model.StartPointerOp(ws.id, core.PointerActionFloatMove) {
 			b.opActive = true
 			seat.OpStartPointer()
 		}

@@ -113,14 +113,15 @@ func (b *Bridge) keyBindingPressed(c chord) {
 }
 
 // pointerBindingPressed handles a pointer binding press: either start an
-// interactive move/resize of the window under the pointer or run a command.
+// interactive move/float-move/resize of the window under the pointer or run a
+// command.
 func (b *Bridge) pointerBindingPressed(c pointerChord) {
 	pb, ok := b.model.LookupPointerBinding(c.button, c.mods)
 	if !ok {
 		return
 	}
 	switch pb.Action {
-	case core.PointerActionMove, core.PointerActionResize:
+	case core.PointerActionMove, core.PointerActionFloatMove, core.PointerActionResize:
 		if b.pointerWindow == 0 || b.seat == nil {
 			return
 		}
@@ -148,7 +149,7 @@ func (b *Bridge) pointerBindingPressed(c pointerChord) {
 // harmless because EndPointerOp and OpEnd are idempotent.
 func (b *Bridge) pointerBindingReleased(c pointerChord) {
 	pb, ok := b.model.LookupPointerBinding(c.button, c.mods)
-	if !ok || (pb.Action != core.PointerActionMove && pb.Action != core.PointerActionResize) {
+	if !ok || (pb.Action != core.PointerActionMove && pb.Action != core.PointerActionFloatMove && pb.Action != core.PointerActionResize) {
 		return
 	}
 	b.endPointerOp()

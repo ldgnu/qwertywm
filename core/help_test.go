@@ -30,6 +30,16 @@ func TestHelpListsEveryCommandInAKnownGroup(t *testing.T) {
 
 // TestHelpLayoutsExposeExtendedLayouts ensures the new floating/fibonacci/
 // columns layouts are discoverable from the layout command's help.
+func TestHelpBindPointerDocumentsFloatMove(t *testing.T) {
+	m := twoOutputs()
+	out := run(t, m, "help", "bind-pointer")
+	for _, want := range []string{"move", "float-move", "resize"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("help bind-pointer does not mention %q:\n%s", want, out)
+		}
+	}
+}
+
 func TestHelpLayoutsExposeExtendedLayouts(t *testing.T) {
 	m := twoOutputs()
 	for _, layout := range []string{"fibonacci", "columns", "floating"} {

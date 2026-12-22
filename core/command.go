@@ -79,7 +79,7 @@ func init() {
 
 		{"bind", "bind <mods+key> <command...>", "bind a key chord to a command", "bindings", cmdBind},
 		{"unbind", "unbind <mods+key>", "remove a key binding", "bindings", cmdUnbind},
-		{"bind-pointer", "bind-pointer <mods+button> move|resize|<command...>", "bind a pointer button", "bindings", cmdBindPointer},
+		{"bind-pointer", "bind-pointer <mods+button> move|float-move|resize|<command...>", "bind a pointer button", "bindings", cmdBindPointer},
 		{"unbind-pointer", "unbind-pointer <mods+button>", "remove a pointer binding", "bindings", cmdUnbindPointer},
 		{"list-bindings", "list-bindings", "list all key and pointer bindings", "bindings", cmdListBindings},
 

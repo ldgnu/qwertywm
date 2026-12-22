@@ -183,10 +183,13 @@ weirctl bind None+XF86MonBrightnessDown spawn 'brightnessctl set 5%-'
 # Pointer bindings
 # ---------------------------------------------------------------------------
 # Buttons: Left, Right, Middle, Side, Extra, Forward, Back, Task.
-# "move" and "resize" drag the window under the cursor (floating it first if
-# tiled); any other action is a command run against the clicked window.
+# "move" drags tiled windows back into the tiling tree where dropped (floating
+# windows move freely); "float-move" floats a tiled window and drags it freely;
+# "resize" resizes the splits of a tiled window (or a floating window's rect);
+# any other action is a command run against the clicked window.
 # "weirctl unbind-pointer <chord>" removes one.
 weirctl bind-pointer $mod+Left   move
+weirctl bind-pointer $mod+Shift+Left float-move
 weirctl bind-pointer $mod+Right  resize
 weirctl bind-pointer $mod+Middle toggle-float
 

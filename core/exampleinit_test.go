@@ -43,7 +43,7 @@ func TestExampleInitMentionsEveryCommand(t *testing.T) {
 
 	// weirctl-side commands that are not in the core command table but are
 	// part of the documented surface.
-	for _, extra := range []string{"wait-for-socket", "subscribe"} {
+	for _, extra := range []string{"wait-for-socket", "subscribe", "float-move"} {
 		if !strings.Contains(init, extra) {
 			t.Errorf("example/init does not mention %q", extra)
 		}

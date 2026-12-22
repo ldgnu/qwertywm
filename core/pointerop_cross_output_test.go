@@ -124,13 +124,13 @@ func TestPointerMoveFloatingWindowToOtherOutputClampsRect(t *testing.T) {
 	}
 }
 
-func TestPointerMoveWithinSameOutputLeavesWindowFloating(t *testing.T) {
+func TestPointerFloatMoveWithinSameOutputLeavesWindowFloating(t *testing.T) {
 	m := twoOutputs()
 	m.WindowAdded(10)
 	m.WindowAdded(11)
 	ws1 := m.Workspaces["1"]
 
-	if !m.StartPointerOp(11, PointerActionMove) {
+	if !m.StartPointerOp(11, PointerActionFloatMove) {
 		t.Fatal("StartPointerOp failed")
 	}
 	w := m.Windows[11]
@@ -145,7 +145,7 @@ func TestPointerMoveWithinSameOutputLeavesWindowFloating(t *testing.T) {
 		t.Errorf("workspace = %q, want 1", w.Workspace)
 	}
 	if !w.Floating {
-		t.Error("same-output move should leave the window floating")
+		t.Error("float-move should leave the window floating")
 	}
 	if w.FloatRect != want {
 		t.Errorf("float rect after drop = %v, want %v", w.FloatRect, want)

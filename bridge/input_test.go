@@ -256,3 +256,82 @@ func TestSpawnExecutes(t *testing.T) {
 	}
 	waitForFile(t, marker)
 }
+
+// TestPointerBindingFloatMoveOp checks that a pointer binding to float-move
+// starts an interactive flip/drag that floats a tiled window, and that
+// releasing the pointer binding ends the op with the window still floating.
+func TestPointerBindingFloatMoveOp(t *testing.T) {
+	f, b := newFakeRiver(t)
+	f.addOutput(0, 0, 1000, 600)
+	f.addSeat()
+	w1 := f.addWindow()
+	w2 := f.addWindow()
+	f.manageCycle()
+	f.windowDimensions(w1, 500, 600)
+	f.windowDimensions(w2, 500, 600)
+	f.renderCycle()
+
+	b.runCommand([]string{"bind-pointer", "Super+Shift+Left", "float-move"})
+	b.Dirty()
+	f.collect()
+	reqs := f.manageCycle()
+	gets := find(reqs, "river_seat_v1", seatReqGetPointerBinding)
+	if len(gets) != 1 {
+		t.Fatalf("got %d get_pointer_binding, want 1: %v", len(gets), reqs)
+	}
+	d := gets[0].decoder()
+	pbID, _ := d.Uint()
+	btn, _ := d.Uint()
+	if btn != 0x110 {
+		t.Errorf("bound button %#x, want BTN_LEFT", btn)
+	}
+	f.renderCycle()
+
+	e := &wire.Encoder{}
+	e.PutObject(w2)
+	f.server.Send(f.seatID, seatEvPointerEnter, e)
+	f.server.Send(pbID, pointerBindingEvPressed, &wire.Encoder{})
+	reqs = f.manageCycle()
+	if got := find(reqs, "river_seat_v1", seatReqOpStartPointer); len(got) != 1 {
+		t.Fatalf("op_start_pointer not sent: %v", reqs)
+	}
+	mw := b.Model().Windows[2]
+	if !mw.Floating || mw.FloatRect != (core.Rect{X: 500, Y: 0, W: 500, H: 600}) {
+		t.Fatalf("window not floating at its tiled rect: floating=%v rect=%v", mw.Floating, mw.FloatRect)
+	}
+	f.renderCycle()
+
+	e = &wire.Encoder{}
+	e.PutInt(50)
+	e.PutInt(30)
+	f.server.Send(f.seatID, seatEvOpDelta, e)
+	f.manageCycle()
+	if mw.FloatRect.X != 550 || mw.FloatRect.Y != 30 {
+		t.Errorf("after drag: %v", mw.FloatRect)
+	}
+
+	f.server.Send(pbID, pointerBindingEvReleased, &wire.Encoder{})
+	reqs = f.manageCycle()
+	if got := find(reqs, "river_seat_v1", seatReqOpEnd); len(got) != 1 {
+		t.Fatalf("op_end not sent on binding release: %v", reqs)
+	}
+	if b.Model().PointerOpInProgress() {
+		t.Error("model op still in progress after binding release")
+	}
+	if !mw.Floating {
+		t.Error("float-move window stopped floating after release")
+	}
+	ws := b.Model().Workspaces[mw.Workspace]
+	if indexOfID(ws.Floating, 2) < 0 {
+		t.Error("float-move window missing from floating list after release")
+	}
+}
+
+func indexOfID(ids []core.WindowID, id core.WindowID) int {
+	for i, x := range ids {
+		if x == id {
+			return i
+		}
+	}
+	return -1
+}

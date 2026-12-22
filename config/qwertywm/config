@@ -189,7 +189,12 @@ qwertywmctl rule add -app-id mpv-float float
 qwertywmctl rule add -app-id gcr-prompter float
 qwertywmctl rule add -app-id mpv workspace 4
 
+# Puntero: $mod+clic izquierdo mueve/reacomoda ventanas tiled en el árbol
+# (si se sueltan sobre otra ventana, se divide/reordena ahí); $mod+Shift+clic
+# izquierdo arrastra libre y deja la ventana flotante; $mod+clic derecho
+# redimensiona splits tiled o el rect flotante.
 qwertywmctl bind-pointer $mod+Left move
+qwertywmctl bind-pointer $mod+Shift+Left float-move
 qwertywmctl bind-pointer $mod+Right resize
 
 # qviendo (computer use) — generado desde repo qviendo

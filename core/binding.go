@@ -26,8 +26,12 @@ type PointerAction string
 
 const (
 	// PointerActionMove starts an interactive move of the window under the
-	// pointer.
+	// pointer. Tiled windows are returned to the tiling tree where dropped;
+	// floating windows move freely.
 	PointerActionMove PointerAction = "move"
+	// PointerActionFloatMove starts an interactive free move of the window
+	// under the pointer, floating a tiled window first.
+	PointerActionFloatMove PointerAction = "float-move"
 	// PointerActionResize starts an interactive resize of the window under
 	// the pointer.
 	PointerActionResize PointerAction = "resize"
@@ -99,10 +103,10 @@ func cmdUnbind(m *Model, args []string) (string, error) {
 	return "", nil
 }
 
-// cmdBindPointer implements: bind-pointer <chord> move|resize|<command...>
+// cmdBindPointer implements: bind-pointer <chord> move|float-move|resize|<command...>
 func cmdBindPointer(m *Model, args []string) (string, error) {
 	if len(args) < 2 {
-		return "", cmdErrf("usage: bind-pointer <mods+button> move|resize|<command...>")
+		return "", cmdErrf("usage: bind-pointer <mods+button> move|float-move|resize|<command...>")
 	}
 	mods, btn, err := ParsePointerChord(args[0])
 	if err != nil {
@@ -112,6 +116,8 @@ func cmdBindPointer(m *Model, args []string) (string, error) {
 	switch {
 	case len(args) == 2 && args[1] == "move":
 		pb.Action = PointerActionMove
+	case len(args) == 2 && args[1] == "float-move":
+		pb.Action = PointerActionFloatMove
 	case len(args) == 2 && args[1] == "resize":
 		pb.Action = PointerActionResize
 	default:

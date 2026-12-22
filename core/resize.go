@@ -339,41 +339,12 @@ func (m *Model) resizeTiled(ws *Workspace, w *Window, mode, dim string, amount i
 	if unit == ResizePpt {
 		delta = float64(amount) / 100.0 * sign
 	} else {
-		area := m.outputAreaForWorkspace(ws.Name)
-		skip := make(map[WindowID]bool)
-		for _, id := range ws.TiledLeaves() {
-			if ww := m.Windows[id]; ww != nil && ww.FullscreenOn != 0 {
-				skip[id] = true
-			}
-		}
-		params := ws.Params.Clamp()
-		rects := ComputeTreeLayout(ws.Root, area, params, skip)
-		rectP, ok := nodeRectFromLeaves(p, rects)
+		skip := m.fullscreenSkip(ws)
+		avail, ok := m.tiledContainerAvail(ws, p, axis, skip)
 		if !ok {
 			return
 		}
-		activeChildren := 0
-		for _, c := range p.Children {
-			if nodeHasActiveLeaf(c, skip) {
-				activeChildren++
-			}
-		}
-		if activeChildren < 1 {
-			return
-		}
-		axisSize := rectP.W
-		if axis == AxisVertical {
-			axisSize = rectP.H
-		}
-		gapCount := activeChildren - 1
-		if gapCount < 0 {
-			gapCount = 0
-		}
-		avail := int64(axisSize) - int64(params.InnerGap)*int64(gapCount)
-		if avail <= 0 {
-			return
-		}
-		delta = float64(amount) / float64(avail) * sign
+		delta = float64(amount) / avail * sign
 	}
 	minW := minWeight(n)
 	maxWj := wi + wj - minW
@@ -398,4 +369,61 @@ func (m *Model) resizeTiled(ws *Workspace, w *Window, mode, dim string, amount i
 	p.Weights[j] = newWj
 	normalizeWeightsMin(p.Weights)
 	m.markChanged()
+}
+
+// fullscreenSkip returns the set of tiled leaves in ws that are fullscreen
+// and therefore excluded from tiled layout geometry.
+func (m *Model) fullscreenSkip(ws *Workspace) map[WindowID]bool {
+	skip := make(map[WindowID]bool)
+	if ws == nil {
+		return skip
+	}
+	for _, id := range ws.TiledLeaves() {
+		if ww := m.Windows[id]; ww != nil && ww.FullscreenOn != 0 {
+			skip[id] = true
+		}
+	}
+	return skip
+}
+
+// tiledContainerAvail returns the pixel size available to the children of
+// container p along axis, excluding inner gaps, using the same tree layout
+// geometry as Arrange. It returns false when the container has no active
+// geometry or no space. The tree is only read.
+func (m *Model) tiledContainerAvail(ws *Workspace, p *Node, axis SplitAxis, skip map[WindowID]bool) (float64, bool) {
+	if ws == nil || p == nil {
+		return 0, false
+	}
+	if skip == nil {
+		skip = m.fullscreenSkip(ws)
+	}
+	area := m.outputAreaForWorkspace(ws.Name)
+	params := ws.Params.Clamp()
+	rects := ComputeTreeLayout(ws.Root, area, params, skip)
+	rectP, ok := nodeRectFromLeaves(p, rects)
+	if !ok {
+		return 0, false
+	}
+	activeChildren := 0
+	for _, c := range p.Children {
+		if nodeHasActiveLeaf(c, skip) {
+			activeChildren++
+		}
+	}
+	if activeChildren < 1 {
+		return 0, false
+	}
+	axisSize := rectP.W
+	if axis == AxisVertical {
+		axisSize = rectP.H
+	}
+	gapCount := activeChildren - 1
+	if gapCount < 0 {
+		gapCount = 0
+	}
+	avail := int64(axisSize) - int64(params.InnerGap)*int64(gapCount)
+	if avail <= 0 {
+		return 0, false
+	}
+	return float64(avail), true
 }
