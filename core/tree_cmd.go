@@ -77,16 +77,20 @@ func (m *Model) workspaceLayoutSlots(ws *Workspace) map[WindowID]Rect {
 // activeTiledWindows returns the non-fullscreen tiled leaves in pre-order
 // and a skip map of fullscreen leaves.
 func (m *Model) activeTiledWindows(ws *Workspace) (active []WindowID, skip map[WindowID]bool) {
-	skip = make(map[WindowID]bool)
 	if ws == nil {
-		return nil, skip
+		return nil, nil
 	}
-	for _, id := range ws.TiledLeaves() {
+	ids := ws.TiledLeaves()
+	active = ids[:0]
+	for _, id := range ids {
 		w := m.Windows[id]
 		if w == nil {
 			continue
 		}
 		if w.FullscreenOn != 0 {
+			if skip == nil {
+				skip = make(map[WindowID]bool)
+			}
 			skip[id] = true
 			continue
 		}
@@ -576,12 +580,12 @@ func (m *Model) moveDirectional(ws *Workspace, dir string) bool {
 	}
 	var moved *Node
 	if ws.FocusContainer != 0 {
-		if n, _ := findNodeByID(ws.Root, ws.FocusContainer); n != nil && n.Window == 0 {
+		if n := findNodeByIDNode(ws.Root, ws.FocusContainer); n != nil && n.Window == 0 {
 			moved = n
 		}
 	}
 	if moved == nil {
-		moved, _ = findLeaf(ws.Root, fw.ID)
+		moved = findLeafNode(ws.Root, fw.ID)
 	}
 	if moved == nil {
 		return false
@@ -621,7 +625,7 @@ func (m *Model) moveDirectional(ws *Workspace, dir string) bool {
 		}
 		targetID = id
 	}
-	targetLeaf, _ := findLeaf(ws.Root, targetID)
+	targetLeaf := findLeafNode(ws.Root, targetID)
 	if targetLeaf == nil {
 		return false
 	}
@@ -661,7 +665,7 @@ func (m *Model) targetNode(ws *Workspace) *Node {
 		return nil
 	}
 	if ws.FocusContainer != 0 {
-		if n, _ := findNodeByID(ws.Root, ws.FocusContainer); n != nil && n.Window == 0 {
+		if n := findNodeByIDNode(ws.Root, ws.FocusContainer); n != nil && n.Window == 0 {
 			return n
 		}
 		return nil
@@ -669,7 +673,7 @@ func (m *Model) targetNode(ws *Workspace) *Node {
 	if ws.Focus == 0 {
 		return nil
 	}
-	leaf, _ := findLeaf(ws.Root, ws.Focus)
+	leaf := findLeafNode(ws.Root, ws.Focus)
 	return leaf
 }
 
@@ -684,7 +688,7 @@ func (m *Model) focusParent(ws *Workspace) bool {
 		return false
 	}
 	if ws.FocusContainer != 0 {
-		current, _ := findNodeByID(ws.Root, ws.FocusContainer)
+		current := findNodeByIDNode(ws.Root, ws.FocusContainer)
 		if current == nil {
 			ws.FocusContainer = 0
 			m.markChanged()
@@ -748,12 +752,12 @@ func (m *Model) toggleSplit(ws *Workspace, forceLayout bool) bool {
 	changed := false
 	var container *Node
 	if ws.FocusContainer != 0 {
-		if n, _ := findNodeByID(ws.Root, ws.FocusContainer); n != nil && n.Window == 0 {
+		if n := findNodeByIDNode(ws.Root, ws.FocusContainer); n != nil && n.Window == 0 {
 			container = n
 		}
 	}
 	if container == nil && ws.Focus != 0 {
-		if leaf, _ := findLeaf(ws.Root, ws.Focus); leaf != nil {
+		if leaf := findLeafNode(ws.Root, ws.Focus); leaf != nil {
 			container = parentOf(ws.Root, leaf)
 		}
 	}
@@ -803,12 +807,12 @@ func (m *Model) applyLayoutName(ws *Workspace, name LayoutName) bool {
 		axis := axisForLayout(name)
 		var target *Node
 		if ws.FocusContainer != 0 {
-			if n, _ := findNodeByID(ws.Root, ws.FocusContainer); n != nil && n.Window == 0 {
+			if n := findNodeByIDNode(ws.Root, ws.FocusContainer); n != nil && n.Window == 0 {
 				target = n
 			}
 		}
 		if target == nil && ws.Focus != 0 {
-			if leaf, _ := findLeaf(ws.Root, ws.Focus); leaf != nil {
+			if leaf := findLeafNode(ws.Root, ws.Focus); leaf != nil {
 				target = parentOf(ws.Root, leaf)
 			}
 		}

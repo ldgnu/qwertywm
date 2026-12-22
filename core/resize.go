@@ -302,12 +302,12 @@ func (m *Model) resizeTiled(ws *Workspace, w *Window, mode, dim string, amount i
 	}
 	var target *Node
 	if ws.FocusContainer != 0 {
-		if n, _ := findNodeByID(ws.Root, ws.FocusContainer); n != nil && n.Window == 0 {
+		if n := findNodeByIDNode(ws.Root, ws.FocusContainer); n != nil && n.Window == 0 {
 			target = n
 		}
 	}
 	if target == nil {
-		target, _ = findLeaf(ws.Root, w.ID)
+		target = findLeafNode(ws.Root, w.ID)
 	}
 	if target == nil {
 		return
@@ -374,12 +374,15 @@ func (m *Model) resizeTiled(ws *Workspace, w *Window, mode, dim string, amount i
 // fullscreenSkip returns the set of tiled leaves in ws that are fullscreen
 // and therefore excluded from tiled layout geometry.
 func (m *Model) fullscreenSkip(ws *Workspace) map[WindowID]bool {
-	skip := make(map[WindowID]bool)
 	if ws == nil {
-		return skip
+		return nil
 	}
+	var skip map[WindowID]bool
 	for _, id := range ws.TiledLeaves() {
 		if ww := m.Windows[id]; ww != nil && ww.FullscreenOn != 0 {
+			if skip == nil {
+				skip = make(map[WindowID]bool)
+			}
 			skip[id] = true
 		}
 	}
@@ -393,9 +396,6 @@ func (m *Model) fullscreenSkip(ws *Workspace) map[WindowID]bool {
 func (m *Model) tiledContainerAvail(ws *Workspace, p *Node, axis SplitAxis, skip map[WindowID]bool) (float64, bool) {
 	if ws == nil || p == nil {
 		return 0, false
-	}
-	if skip == nil {
-		skip = m.fullscreenSkip(ws)
 	}
 	area := m.outputAreaForWorkspace(ws.Name)
 	params := ws.Params.Clamp()

@@ -87,13 +87,16 @@ func (m *Model) Arrange() Arrangement {
 		// layout and fullscreen tiled leaves, which are skipped by the
 		// layout and rendered in the fullscreen layer.
 		activeTiled := make([]WindowID, 0, len(tiled))
-		skip := make(map[WindowID]bool)
+		var skip map[WindowID]bool
 		for _, id := range tiled {
 			w := m.Windows[id]
 			if w == nil {
 				continue
 			}
 			if w.FullscreenOn != 0 {
+				if skip == nil {
+					skip = make(map[WindowID]bool)
+				}
 				skip[id] = true
 				continue
 			}
@@ -129,10 +132,11 @@ func (m *Model) Arrange() Arrangement {
 				floatLayer = append(floatLayer, id)
 			}
 		} else {
-			rects := make(map[WindowID]Rect, len(activeTiled))
+			var rects map[WindowID]Rect
 			switch {
 			case isOverlapLayout(ws.Layout):
 				all := ComputeLayout(LayoutMonocle, usable, len(activeTiled), ws.Params)
+				rects = make(map[WindowID]Rect, len(activeTiled))
 				for i, id := range activeTiled {
 					if i < len(all) {
 						rects[id] = all[i]
@@ -140,6 +144,7 @@ func (m *Model) Arrange() Arrangement {
 				}
 			case ws.Layout == LayoutTile || ws.Layout == LayoutFibonacci || ws.Layout == LayoutColumns:
 				all := ComputeLayout(ws.Layout, usable, len(activeTiled), ws.Params)
+				rects = make(map[WindowID]Rect, len(activeTiled))
 				for i, id := range activeTiled {
 					if i < len(all) {
 						rects[id] = all[i]
@@ -148,10 +153,7 @@ func (m *Model) Arrange() Arrangement {
 			default:
 				// Layouts driven by the tiling tree (splith/splitv and any
 				// unknown/new layout default to the tree).
-				treeRects := ComputeTreeLayout(ws.Root, usable, ws.Params, skip)
-				for id, r := range treeRects {
-					rects[id] = r
-				}
+				rects = ComputeTreeLayout(ws.Root, usable, ws.Params, skip)
 			}
 			slots := make([]Rect, 0, len(activeTiled))
 			for _, id := range activeTiled {
@@ -188,7 +190,7 @@ func (m *Model) Arrange() Arrangement {
 			// Render order within the tiled group is pre-order with the
 			// focused window raised to the top, so it is visible in layouts
 			// where windows overlap (monocle/stacking/tabbed).
-			tiledOrder = append(tiledOrder, raiseToTop(laidOut, focusedID)...)
+			tiledOrder = appendRaised(tiledOrder, laidOut, focusedID)
 		}
 
 		for _, id := range floating {
@@ -202,7 +204,7 @@ func (m *Model) Arrange() Arrangement {
 		}
 		// The focused floating window likewise renders above its floating
 		// siblings (including floating-layout tree leaves).
-		floatOrder = append(floatOrder, raiseToTop(floatLayer, focusedID)...)
+		floatOrder = appendRaised(floatOrder, floatLayer, focusedID)
 
 		for _, id := range fullscreen {
 			w := m.Windows[id]
@@ -345,6 +347,18 @@ func raiseToTop(ids []WindowID, id WindowID) []WindowID {
 	out = append(out, ids[i+1:]...)
 	out = append(out, id)
 	return out
+}
+
+// appendRaised appends ids to dst with id moved to the end (the top of the
+// render order) without allocating an intermediate slice.
+func appendRaised(dst, ids []WindowID, id WindowID) []WindowID {
+	i := indexOf(ids, id)
+	if i < 0 || i == len(ids)-1 {
+		return append(dst, ids...)
+	}
+	dst = append(dst, ids[:i]...)
+	dst = append(dst, ids[i+1:]...)
+	return append(dst, id)
 }
 
 func indexOf(ids []WindowID, id WindowID) int {

@@ -121,51 +121,44 @@ func ParseOutputs(data []byte) ([]Output, error) {
 // non-primary DP output, otherwise the first other output, otherwise the
 // primary itself.
 func PickOutputs(outputs []Output) (primary, secondary string) {
-	type item struct {
-		name string
-		x    int
-	}
-	items := make([]item, 0, len(outputs))
+	// Scan without intermediate slices: primary is the first HDMI named
+	// output, otherwise the leftmost named output (first on ties).
+	hasPrimary := false
+	bestX := 0
 	for _, o := range outputs {
-		if o.Name != "" {
-			items = append(items, item{name: o.Name, x: o.X})
+		if o.Name == "" {
+			continue
 		}
-	}
-	if len(items) == 0 {
-		return "", ""
-	}
-	for _, it := range items {
-		if strings.HasPrefix(it.name, "HDMI") {
-			primary = it.name
+		if strings.HasPrefix(o.Name, "HDMI") {
+			primary = o.Name
 			break
+		}
+		if !hasPrimary || o.X < bestX {
+			primary = o.Name
+			bestX = o.X
+			hasPrimary = true
 		}
 	}
 	if primary == "" {
-		best := items[0]
-		for _, it := range items[1:] {
-			if it.x < best.x {
-				best = it
-			}
-		}
-		primary = best.name
+		return "", ""
 	}
-
-	others := make([]string, 0, len(items))
-	for _, it := range items {
-		if it.name != primary {
-			others = append(others, it.name)
+	var firstOther, firstDP string
+	for _, o := range outputs {
+		if o.Name == "" || o.Name == primary {
+			continue
 		}
-	}
-	for _, name := range others {
-		if strings.HasPrefix(name, "DP") {
-			secondary = name
-			break
+		if firstOther == "" {
+			firstOther = o.Name
+		}
+		if firstDP == "" && strings.HasPrefix(o.Name, "DP") {
+			firstDP = o.Name
 		}
 	}
-	if secondary == "" && len(others) > 0 {
-		secondary = others[0]
-	}
-	if secondary == "" {
+	if firstDP != "" {
+		secondary = firstDP
+	} else if firstOther != "" {
+		secondary = firstOther
+	} else {
 		secondary = primary
 	}
 	return primary, secondary

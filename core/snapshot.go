@@ -1,7 +1,6 @@
 package core
 
 import (
-	"fmt"
 	"sort"
 )
 
@@ -106,12 +105,15 @@ func snapshotNode(n *Node, weight float64) NodeSnapshot {
 	} else {
 		ns.Axis = "h"
 	}
-	for i, c := range n.Children {
-		var w float64
-		if i < len(n.Weights) {
-			w = n.Weights[i]
+	if len(n.Children) > 0 {
+		ns.Children = make([]NodeSnapshot, len(n.Children))
+		for i, c := range n.Children {
+			var w float64
+			if i < len(n.Weights) {
+				w = n.Weights[i]
+			}
+			ns.Children[i] = snapshotNode(c, w)
 		}
-		ns.Children = append(ns.Children, snapshotNode(c, w))
 	}
 	return ns
 }
@@ -153,7 +155,14 @@ type WindowSnapshot struct {
 
 // colorString renders a color the same way the set command accepts it.
 func colorString(c uint32) string {
-	return fmt.Sprintf("0x%08x", c)
+	const digits = "0123456789abcdef"
+	var buf [10]byte
+	buf[0], buf[1] = '0', 'x'
+	for i := 9; i >= 2; i-- {
+		buf[i] = digits[c&0xf]
+		c >>= 4
+	}
+	return string(buf[:])
 }
 
 // Snapshot builds a serializable copy of the model, including the computed
@@ -202,12 +211,17 @@ func (m *Model) Snapshot() Snapshot {
 		if ws.FocusContainer != 0 {
 			focusMode = "container"
 		}
+		windows := ws.AllWindows()
+		focus := -1
+		if ws.Focus != 0 {
+			focus = indexOf(windows, ws.Focus)
+		}
 		wss := WorkspaceSnapshot{
 			Name:             name,
 			Layout:           ws.Layout,
 			Params:           ws.Params,
-			Windows:          ws.AllWindows(),
-			Focus:            ws.FocusedIndex(),
+			Windows:          windows,
+			Focus:            focus,
 			FocusedWindow:    ws.Focus,
 			FocusMode:        focusMode,
 			FocusedContainer: ws.FocusContainer,
@@ -235,7 +249,7 @@ func (m *Model) Snapshot() Snapshot {
 		var nodeID NodeID
 		if !w.Floating {
 			if ws, ok := m.Workspaces[w.Workspace]; ok {
-				if leaf, _ := findLeaf(ws.Root, id); leaf != nil {
+				if leaf := findLeafNode(ws.Root, id); leaf != nil {
 					nodeID = leaf.ID
 				}
 			}
@@ -276,25 +290,41 @@ func (m *Model) Snapshot() Snapshot {
 		})
 	}
 
+	if bindings := m.cachedBindingSnapshots(); len(bindings) > 0 {
+		s.Bindings = bindings
+	}
+	return s
+}
+
+// cachedBindingSnapshots rebuilds the sorted snapshot of key and pointer
+// bindings only when a binding changed, so repeated snapshots (events and
+// get state) do not re-chord and re-sort every binding.
+func (m *Model) cachedBindingSnapshots() []BindingSnapshot {
+	if !m.bindingsCacheInvalid && m.bindingSnapshots != nil {
+		return m.bindingSnapshots
+	}
+	out := make([]BindingSnapshot, 0, len(m.Bindings)+len(m.PointerBindings))
 	for _, b := range m.Bindings {
-		s.Bindings = append(s.Bindings, BindingSnapshot{
+		out = append(out, BindingSnapshot{
 			Chord:   b.Chord(),
 			Command: append([]string(nil), b.Command...),
 		})
 	}
 	for _, b := range m.PointerBindings {
-		s.Bindings = append(s.Bindings, BindingSnapshot{
+		out = append(out, BindingSnapshot{
 			Chord:   b.Chord(),
 			Pointer: true,
 			Action:  string(b.Action),
 			Command: append([]string(nil), b.Command...),
 		})
 	}
-	sort.Slice(s.Bindings, func(i, j int) bool {
-		if s.Bindings[i].Pointer != s.Bindings[j].Pointer {
-			return !s.Bindings[i].Pointer
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Pointer != out[j].Pointer {
+			return !out[i].Pointer
 		}
-		return s.Bindings[i].Chord < s.Bindings[j].Chord
+		return out[i].Chord < out[j].Chord
 	})
-	return s
+	m.bindingSnapshots = out
+	m.bindingsCacheInvalid = false
+	return out
 }

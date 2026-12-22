@@ -249,6 +249,11 @@ type Model struct {
 	// PointerBindings are the pointer-button bindings, keyed by chord.
 	PointerBindings map[pointerBindingKey]PointerBinding
 
+	// bindingSnapshots caches the sorted snapshot view of Bindings and
+	// PointerBindings; invalidated whenever a binding changes.
+	bindingSnapshots     []BindingSnapshot
+	bindingsCacheInvalid bool
+
 	// Rules are the window rules, applied in order to new windows.
 	Rules []Rule
 
@@ -494,7 +499,7 @@ func (m *Model) validateFocusContainer(ws *Workspace) bool {
 	if ws == nil || ws.FocusContainer == 0 {
 		return false
 	}
-	node, _ := findNodeByID(ws.Root, ws.FocusContainer)
+	node := findNodeByIDNode(ws.Root, ws.FocusContainer)
 	valid := node != nil && node.Window == 0
 	if valid {
 		leaf, ancestors := findLeaf(ws.Root, ws.Focus)
@@ -527,22 +532,22 @@ func (m *Model) insertionTarget(ws *Workspace) *Node {
 		return nil
 	}
 	if ws.FocusContainer != 0 {
-		if n, _ := findNodeByID(ws.Root, ws.FocusContainer); n != nil && n.Window == 0 {
+		if n := findNodeByIDNode(ws.Root, ws.FocusContainer); n != nil && n.Window == 0 {
 			return n
 		}
 	}
 	if ws.Focus != 0 {
-		if leaf, _ := findLeaf(ws.Root, ws.Focus); leaf != nil {
+		if leaf := findLeafNode(ws.Root, ws.Focus); leaf != nil {
 			return leaf
 		}
 		for i := len(ws.FocusHistory) - 1; i >= 0; i-- {
-			if leaf, _ := findLeaf(ws.Root, ws.FocusHistory[i]); leaf != nil {
+			if leaf := findLeafNode(ws.Root, ws.FocusHistory[i]); leaf != nil {
 				return leaf
 			}
 		}
 	}
 	if l := leaves(ws.Root); len(l) > 0 {
-		if leaf, _ := findLeaf(ws.Root, l[0]); leaf != nil {
+		if leaf := findLeafNode(ws.Root, l[0]); leaf != nil {
 			return leaf
 		}
 	}
@@ -621,7 +626,7 @@ func (m *Model) pickFocus(ws *Workspace, id WindowID, preferParent WindowID) Win
 		if !ok || w.Workspace != ws.Name {
 			return false
 		}
-		leaf, _ := findLeaf(ws.Root, wid)
+		leaf := findLeafNode(ws.Root, wid)
 		return leaf != nil || indexOf(ws.Floating, wid) >= 0
 	}
 	if preferParent != 0 && inWs(preferParent) {
@@ -993,7 +998,7 @@ func (m *Model) ensureFloatRect(w *Window) bool {
 	}
 	ws := m.Workspaces[w.Workspace]
 	if isFloatingLayout(ws) {
-		if leaf, _ := findLeaf(ws.Root, w.ID); leaf != nil {
+		if leaf := findLeafNode(ws.Root, w.ID); leaf != nil {
 			active, _ := m.activeTiledWindows(ws)
 			idx := indexOf(active, w.ID)
 			if idx < 0 {
@@ -1059,7 +1064,7 @@ func (m *Model) setFloating(w *Window, floating bool) {
 		// Defensive: a non-floating window must be a leaf of its workspace
 		// tree. Reinsert it if it somehow went missing (RuleNoFloat).
 		if ws != nil {
-			leaf, _ := findLeaf(ws.Root, w.ID)
+			leaf := findLeafNode(ws.Root, w.ID)
 			if leaf == nil && indexOf(ws.Floating, w.ID) < 0 {
 				m.insertWindowLeaf(ws, w.ID)
 				m.pruneFocusHistory(ws)

@@ -202,7 +202,7 @@ func (m *Model) swapWindowSlots(ws *Workspace, i, j int) bool {
 		} else {
 			tiledID, floatID, floatIdx = b, a, i-tiledCount
 		}
-		leaf, _ := findLeaf(ws.Root, tiledID)
+		leaf := findLeafNode(ws.Root, tiledID)
 		if leaf == nil || floatIdx < 0 || floatIdx >= len(ws.Floating) {
 			return false
 		}

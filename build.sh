@@ -6,7 +6,7 @@ echo ""
 
 build() {
     echo "  go build ./cmd/$1"
-    go build -ldflags="-s -w" ./cmd/$1
+    go build -trimpath -ldflags="-s -w" ./cmd/$1
 }
 
 build qwertywm

@@ -88,12 +88,59 @@ func findLeaf(root *Node, window WindowID) (*Node, []*Node) {
 	})
 }
 
+// findLeafNode is findLeaf without building the ancestor chain; it does not
+// allocate.
+func findLeafNode(root *Node, window WindowID) *Node {
+	if window == 0 {
+		return nil
+	}
+	return findLeafNodeSearch(root, window)
+}
+
+func findLeafNodeSearch(n *Node, window WindowID) *Node {
+	if n == nil {
+		return nil
+	}
+	if n.Window != 0 {
+		if n.Window == window {
+			return n
+		}
+		return nil
+	}
+	for _, c := range n.Children {
+		if found := findLeafNodeSearch(c, window); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
 // findNodeByID returns the node with the given ID and its ancestor chain.
 func findNodeByID(root *Node, id NodeID) (*Node, []*Node) {
 	if id == 0 {
 		return nil, nil
 	}
 	return findNode(root, func(n *Node) bool { return n.ID == id })
+}
+
+// findNodeByIDNode is findNodeByID without building the ancestor chain; it
+// does not allocate.
+func findNodeByIDNode(root *Node, id NodeID) *Node {
+	if id == 0 || root == nil {
+		return nil
+	}
+	if root.ID == id {
+		return root
+	}
+	if root.Window != 0 {
+		return nil
+	}
+	for _, c := range root.Children {
+		if found := findNodeByIDNode(c, id); found != nil {
+			return found
+		}
+	}
+	return nil
 }
 
 func findNode(root *Node, match func(*Node) bool) (*Node, []*Node) {
@@ -103,28 +150,33 @@ func findNode(root *Node, match func(*Node) bool) (*Node, []*Node) {
 	if match(root) {
 		return root, nil
 	}
-	var recurse func(n *Node, ancestors []*Node) (*Node, []*Node)
-	recurse = func(n *Node, ancestors []*Node) (*Node, []*Node) {
+	// Keep one reusable ancestor stack; only copy it when a match is found.
+	var stack []*Node
+	var recurse func(n *Node) *Node
+	recurse = func(n *Node) *Node {
 		for _, c := range n.Children {
 			if c == nil {
 				continue
 			}
 			if match(c) {
-				path := make([]*Node, len(ancestors)+1)
-				copy(path, ancestors)
-				path[len(ancestors)] = n
-				return c, path
+				stack = append(stack, n)
+				return c
 			}
-			next := make([]*Node, len(ancestors)+1)
-			copy(next, ancestors)
-			next[len(ancestors)] = n
-			if found, path := recurse(c, next); found != nil {
-				return found, path
+			stack = append(stack, n)
+			if found := recurse(c); found != nil {
+				return found
 			}
+			stack = stack[:len(stack)-1]
 		}
+		return nil
+	}
+	found := recurse(root)
+	if found == nil {
 		return nil, nil
 	}
-	return recurse(root, nil)
+	path := make([]*Node, len(stack))
+	copy(path, stack)
+	return found, path
 }
 
 // parentOf returns the parent container of target, or nil if target is the
@@ -406,8 +458,8 @@ func swapLeafWindows(root *Node, a, b WindowID) bool {
 	if root == nil || a == b {
 		return false
 	}
-	la, _ := findLeaf(root, a)
-	lb, _ := findLeaf(root, b)
+	la := findLeafNode(root, a)
+	lb := findLeafNode(root, b)
 	if la == nil || lb == nil {
 		return false
 	}

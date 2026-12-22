@@ -21,7 +21,7 @@ type helperReply struct {
 
 func decodeStateRaw(raw []byte) (helper.State, bool) {
 	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || string(trimmed) == "null" {
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return helper.State{}, false
 	}
 	var st helper.State
@@ -51,6 +51,27 @@ func runLayout(args []string) int {
 	return layoutOnce(fg)
 }
 
+type streamReply struct {
+	OK    bool          `json:"ok"`
+	Error string        `json:"error,omitempty"`
+	State *helper.State `json:"state,omitempty"`
+}
+
+// readLineReuse returns the next newline-terminated line, reusing buf when
+// a line spans multiple bufio reads (large state snapshots).
+func readLineReuse(r *bufio.Reader, buf []byte) (line, carry []byte, err error) {
+	frag, err := r.ReadSlice('\n')
+	if err != bufio.ErrBufferFull {
+		return frag, buf, err
+	}
+	buf = append(buf[:0], frag...)
+	for err == bufio.ErrBufferFull {
+		frag, err = r.ReadSlice('\n')
+		buf = append(buf, frag...)
+	}
+	return buf, buf, err
+}
+
 func layoutStream(fg string) int {
 	conn, err := net.DialTimeout("unix", helper.HelperSocketPath(), 2*time.Second)
 	if err != nil {
@@ -62,15 +83,20 @@ func layoutStream(fg string) int {
 	}
 	r := bufio.NewReader(conn)
 	w := bufio.NewWriter(os.Stdout)
+	var buf []byte
+	last := ""
 	for {
-		line, err := r.ReadBytes('\n')
+		line, nb, err := readLineReuse(r, buf)
+		buf = nb
 		if len(line) > 0 {
-			var rep helperReply
-			if json.Unmarshal(line, &rep) == nil && rep.OK {
-				if st, ok := decodeStateRaw(rep.State); ok {
-					w.WriteString(helper.RenderLayout(&st, fg))
+			var rep streamReply
+			if json.Unmarshal(line, &rep) == nil && rep.OK && rep.State != nil {
+				rendered := helper.RenderLayout(rep.State, fg)
+				if rendered != last {
+					w.WriteString(rendered)
 					w.WriteByte('\n')
 					_ = w.Flush()
+					last = rendered
 				}
 			}
 		}
@@ -114,13 +140,9 @@ func layoutOnce(fg string) int {
 			line, rerr := r.ReadBytes('\n')
 			conn.Close()
 			if rerr == nil {
-				var rep helperReply
+				var rep streamReply
 				if json.Unmarshal(line, &rep) == nil && rep.OK {
-					if st, ok := decodeStateRaw(rep.State); ok {
-						fmt.Println(helper.RenderLayout(&st, fg))
-					} else {
-						fmt.Println(helper.RenderLayout(nil, fg))
-					}
+					fmt.Println(helper.RenderLayout(rep.State, fg))
 					return 0
 				}
 			}

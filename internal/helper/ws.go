@@ -91,13 +91,21 @@ func containsOutputName(outs []Output, name string) bool {
 }
 
 // detachWS tries to move workspace n off any output other than target by
-// showing a free workspace from that output's range.
-func detachWS(b WSBackend, n int, target string, maxAttempts int) (bool, error) {
+// showing a free workspace from that output's range. initialOuts, when
+// non-nil, is the freshly fetched output list for the first attempt so the
+// common path avoids a redundant IPC query.
+func detachWS(b WSBackend, n int, target string, maxAttempts int, initialOuts []Output) (bool, error) {
 	ns := strconv.Itoa(n)
+	var outs []Output
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		outs, err := b.Outputs()
-		if err != nil {
-			return false, nil
+		if attempt == 0 && initialOuts != nil {
+			outs = initialOuts
+		} else {
+			var err error
+			outs, err = b.Outputs()
+			if err != nil {
+				return false, nil
+			}
 		}
 		primary, secondary := PickOutputs(outs)
 		other := -1
@@ -166,7 +174,7 @@ func WSView(b WSBackend, n int, outs []Output) error {
 	if target == "" {
 		return ErrUsage
 	}
-	if _, err := detachWS(b, n, target, 4); err != nil {
+	if _, err := detachWS(b, n, target, 4, outs); err != nil {
 		return err
 	}
 	_ = b.Run("focus-output", target)
@@ -188,7 +196,7 @@ func WSView(b WSBackend, n int, outs []Output) error {
 		ok = shows && FocusedName(cur) == target
 	}
 	if !ok {
-		if _, err := detachWS(b, n, target, 4); err != nil {
+		if _, err := detachWS(b, n, target, 4, cur); err != nil {
 			return err
 		}
 		_ = b.Run("focus-output", target)

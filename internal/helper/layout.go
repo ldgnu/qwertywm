@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-	"strings"
+	"sync"
 )
 
 // DefaultLayoutFG is used when waybar's colors.json has no usable "fg".
@@ -102,16 +102,41 @@ type layoutOutput struct {
 	Class   string `json:"class"`
 }
 
+type jsonEncodeBuf struct {
+	buf bytes.Buffer
+	enc *json.Encoder
+}
+
+var jsonEncodePool = sync.Pool{
+	New: func() any {
+		eb := &jsonEncodeBuf{}
+		eb.enc = json.NewEncoder(&eb.buf)
+		eb.enc.SetEscapeHTML(false)
+		return eb
+	},
+}
+
 // marshalNoEscape marshals JSON without escaping HTML characters such as
 // the angle brackets in pango markup.
 func marshalNoEscape(v any) string {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
+	eb := jsonEncodePool.Get().(*jsonEncodeBuf)
+	eb.buf.Reset()
+	err := eb.enc.Encode(v)
+	if err != nil {
+		if eb.buf.Cap() <= 64*1024 {
+			jsonEncodePool.Put(eb)
+		}
 		return "{}"
 	}
-	return strings.TrimRight(buf.String(), "\n")
+	b := eb.buf.Bytes()
+	if n := len(b); n > 0 && b[n-1] == '\n' {
+		b = b[:n-1]
+	}
+	s := string(b)
+	if eb.buf.Cap() <= 64*1024 {
+		jsonEncodePool.Put(eb)
+	}
+	return s
 }
 
 // MarshalNoEscape exposes compact non-HTML-escaping JSON encoding for the
@@ -142,12 +167,14 @@ func LoadColorsFG(path string) string {
 	if err != nil {
 		return DefaultLayoutFG
 	}
-	var colors map[string]any
+	var colors struct {
+		FG string `json:"fg"`
+	}
 	if err := json.Unmarshal(data, &colors); err != nil {
 		return DefaultLayoutFG
 	}
-	if fg, ok := colors["fg"].(string); ok && fg != "" {
-		return fg
+	if colors.FG != "" {
+		return colors.FG
 	}
 	return DefaultLayoutFG
 }

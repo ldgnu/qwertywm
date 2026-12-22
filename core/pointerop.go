@@ -74,7 +74,7 @@ func (m *Model) StartPointerOp(id WindowID, action PointerAction) bool {
 	origFloatingLayout := isFloatingLayout(m.Workspaces[origWorkspace])
 	wasTreeLeaf := false
 	if ws := m.Workspaces[w.Workspace]; ws != nil {
-		if leaf, _ := findLeaf(ws.Root, id); leaf != nil {
+		if leaf := findLeafNode(ws.Root, id); leaf != nil {
 			wasTreeLeaf = true
 		}
 	}
@@ -271,7 +271,7 @@ func (m *Model) retileAfterPointerMove(w *Window) {
 	drop := w.FloatRect
 	targetID := m.dropTargetID(ws, arr, w.ID, drop)
 	if targetID != 0 {
-		if target, _ := findLeaf(ws.Root, targetID); target != nil {
+		if target := findLeafNode(ws.Root, targetID); target != nil {
 			rect := arr.Placements[targetID].Rect
 			tx, ty := drop.Center()
 			cx, cy := rect.Center()
@@ -368,7 +368,7 @@ func (m *Model) newPointerResizeSnapshot(ws *Workspace, id WindowID) *pointerRes
 	if ws == nil || ws.Root == nil {
 		return snap
 	}
-	leaf, _ := findLeaf(ws.Root, id)
+	leaf := findLeafNode(ws.Root, id)
 	if leaf == nil {
 		return snap
 	}

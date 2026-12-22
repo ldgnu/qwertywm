@@ -62,6 +62,191 @@ func ReadI3Message(r io.Reader) (mtype uint32, payload []byte, err error) {
 	return mtype, payload, nil
 }
 
+// i3 tree node shapes. Separate types are used because each node kind has
+// exactly the key set waybar expects (no extra fields).
+type i3Rect struct {
+	X      int `json:"x"`
+	Y      int `json:"y"`
+	Width  int `json:"width"`
+	Height int `json:"height"`
+}
+
+type i3Con struct {
+	ID            int    `json:"id"`
+	Type          string `json:"type"`
+	Name          string `json:"name"`
+	AppID         string `json:"app_id"`
+	Focused       bool   `json:"focused"`
+	Visible       bool   `json:"visible"`
+	Urgent        bool   `json:"urgent"`
+	Nodes         []any  `json:"nodes"`
+	FloatingNodes []any  `json:"floating_nodes"`
+	Window        any    `json:"window"`
+}
+
+type i3Workspace struct {
+	ID             int     `json:"id"`
+	Type           string  `json:"type"`
+	Name           string  `json:"name"`
+	Num            int     `json:"num"`
+	Output         string  `json:"output"`
+	Visible        bool    `json:"visible"`
+	Focused        bool    `json:"focused"`
+	Urgent         bool    `json:"urgent"`
+	Representation string  `json:"representation"`
+	Nodes          []i3Con `json:"nodes"`
+	FloatingNodes  []any   `json:"floating_nodes"`
+	Window         any     `json:"window"`
+	Rect           i3Rect  `json:"rect"`
+}
+
+type i3Output struct {
+	ID            int           `json:"id"`
+	Type          string        `json:"type"`
+	Name          string        `json:"name"`
+	Focused       bool          `json:"focused"`
+	Nodes         []i3Workspace `json:"nodes"`
+	FloatingNodes []any         `json:"floating_nodes"`
+	Rect          i3Rect        `json:"rect"`
+	Visible       bool          `json:"visible"`
+	Active        bool          `json:"active"`
+	Urgent        bool          `json:"urgent"`
+	Layout        string        `json:"layout"`
+}
+
+type i3Root struct {
+	ID            int        `json:"id"`
+	Type          string     `json:"type"`
+	Name          string     `json:"name"`
+	Nodes         []i3Output `json:"nodes"`
+	FloatingNodes []any      `json:"floating_nodes"`
+	Focused       bool       `json:"focused"`
+	Visible       bool       `json:"visible"`
+	Urgent        bool       `json:"urgent"`
+	Rect          i3Rect     `json:"rect"`
+}
+
+var (
+	emptyAny   = []any{}
+	emptyI3Con = []i3Con{}
+)
+
+func buildTree(st *State) i3Root {
+	var outputs []Output
+	var workspaces []Workspace
+	if st != nil {
+		outputs = st.Outputs
+		workspaces = st.Workspaces
+	}
+	wsByName := make(map[string]Workspace, len(workspaces))
+	for _, ws := range workspaces {
+		wsByName[ws.Name] = ws
+	}
+	primary, secondary := PickOutputs(outputs)
+	outputNodes := make([]i3Output, 0, len(outputs))
+	maxX, maxY := 0, 0
+
+	for i, o := range outputs {
+		if o.Name == "" {
+			continue
+		}
+		ox, oy, ow, oh := o.X, o.Y, o.Width, o.Height
+		if ox+ow > maxX {
+			maxX = ox + ow
+		}
+		if oy+oh > maxY {
+			maxY = oy + oh
+		}
+		lo, hi := RangeFor(o.Name, primary, secondary)
+		cur := o.Workspace
+		wsNodes := make([]i3Workspace, 0, hi-lo+1)
+		for n := lo; n <= hi; n++ {
+			ns := strconv.Itoa(n)
+			ws, exists := wsByName[ns]
+			isVisible := cur != "" && cur == ns
+			winCount := 0
+			if exists {
+				winCount = len(ws.Windows)
+			}
+			if !exists {
+				if !isVisible {
+					continue
+				}
+				ws = Workspace{Name: ns}
+				winCount = 0
+			} else if !(winCount > 0 || isVisible) {
+				continue
+			}
+
+			dummy := emptyI3Con
+			if winCount > 0 {
+				dummy = make([]i3Con, winCount)
+				for j := 0; j < winCount; j++ {
+					dummy[j] = i3Con{
+						ID:            10000 + n*100 + j,
+						Type:          "con",
+						Name:          "",
+						AppID:         "",
+						Focused:       false,
+						Visible:       false,
+						Urgent:        false,
+						Nodes:         emptyAny,
+						FloatingNodes: emptyAny,
+						Window:        nil,
+					}
+				}
+			}
+			isFocused := o.Focused && isVisible
+			wsNodes = append(wsNodes, i3Workspace{
+				ID:             1000 + n,
+				Type:           "workspace",
+				Name:           ns,
+				Num:            n,
+				Output:         o.Name,
+				Visible:        isVisible,
+				Focused:        isFocused,
+				Urgent:         false,
+				Representation: "",
+				Nodes:          dummy,
+				FloatingNodes:  emptyAny,
+				Window:         nil,
+				Rect:           i3Rect{X: ox, Y: oy, Width: ow, Height: oh},
+			})
+		}
+		outputNodes = append(outputNodes, i3Output{
+			ID:            500 + i,
+			Type:          "output",
+			Name:          o.Name,
+			Focused:       o.Focused,
+			Nodes:         wsNodes,
+			FloatingNodes: emptyAny,
+			Rect:          i3Rect{X: ox, Y: oy, Width: ow, Height: oh},
+			Visible:       true,
+			Active:        true,
+			Urgent:        false,
+			Layout:        "output",
+		})
+	}
+
+	return i3Root{
+		ID:            1,
+		Type:          "root",
+		Name:          "root",
+		Nodes:         outputNodes,
+		FloatingNodes: emptyAny,
+		Focused:       false,
+		Visible:       true,
+		Urgent:        false,
+		Rect:          i3Rect{X: 0, Y: 0, Width: maxX, Height: maxY},
+	}
+}
+
+// MarshalTreeJSON renders the i3 GET_TREE JSON directly from typed nodes.
+func MarshalTreeJSON(st *State) string {
+	t := buildTree(st)
+	return marshalNoEscape(t)
+}
+
 // BuildTree builds the i3 GET_TREE JSON object from a qwertywm state,
 // reproducing the Python swayipc bridge: primary range 1-10, secondary
 // 11-20, a dummy con per window, and only workspaces with windows or visible
@@ -94,7 +279,7 @@ func BuildTree(st *State) map[string]any {
 		}
 		lo, hi := RangeFor(o.Name, primary, secondary)
 		cur := o.Workspace
-		wsNodes := make([]any, 0)
+		wsNodes := make([]any, 0, hi-lo+1)
 		for n := lo; n <= hi; n++ {
 			ns := strconv.Itoa(n)
 			ws, exists := wsByName[ns]
@@ -113,20 +298,25 @@ func BuildTree(st *State) map[string]any {
 				continue
 			}
 
-			dummy := make([]any, 0, winCount)
-			for j := 0; j < winCount; j++ {
-				dummy = append(dummy, map[string]any{
-					"id":             10000 + n*100 + j,
-					"type":           "con",
-					"name":           "",
-					"app_id":         "",
-					"focused":        false,
-					"visible":        false,
-					"urgent":         false,
-					"nodes":          []any{},
-					"floating_nodes": []any{},
-					"window":         nil,
-				})
+			var dummy []any
+			if winCount == 0 {
+				dummy = emptyAny
+			} else {
+				dummy = make([]any, winCount)
+				for j := 0; j < winCount; j++ {
+					dummy[j] = map[string]any{
+						"id":             10000 + n*100 + j,
+						"type":           "con",
+						"name":           "",
+						"app_id":         "",
+						"focused":        false,
+						"visible":        false,
+						"urgent":         false,
+						"nodes":          emptyAny,
+						"floating_nodes": emptyAny,
+						"window":         nil,
+					}
+				}
 			}
 			isFocused := o.Focused && isVisible
 			wsNodes = append(wsNodes, map[string]any{
@@ -140,7 +330,7 @@ func BuildTree(st *State) map[string]any {
 				"urgent":         false,
 				"representation": "",
 				"nodes":          dummy,
-				"floating_nodes": []any{},
+				"floating_nodes": emptyAny,
 				"window":         nil,
 				"rect": map[string]any{
 					"x": ox, "y": oy, "width": ow, "height": oh,
@@ -153,7 +343,7 @@ func BuildTree(st *State) map[string]any {
 			"name":           o.Name,
 			"focused":        o.Focused,
 			"nodes":          wsNodes,
-			"floating_nodes": []any{},
+			"floating_nodes": emptyAny,
 			"rect": map[string]any{
 				"x": ox, "y": oy, "width": ow, "height": oh,
 			},
@@ -169,7 +359,7 @@ func BuildTree(st *State) map[string]any {
 		"type":           "root",
 		"name":           "root",
 		"nodes":          outputNodes,
-		"floating_nodes": []any{},
+		"floating_nodes": emptyAny,
 		"focused":        false,
 		"visible":        true,
 		"urgent":         false,
@@ -374,8 +564,7 @@ func (s *I3Server) serveConn(c *i3Conn) {
 			if s.stateFn != nil {
 				st = s.stateFn()
 			}
-			tree := BuildTree(st)
-			_ = c.send(I3TypeGetTree, []byte(MarshalNoEscape(tree)))
+			_ = c.send(I3TypeGetTree, []byte(MarshalTreeJSON(st)))
 		case I3TypeRunCommand:
 			action, target, ok := ParseI3Command(payload)
 			success := false
