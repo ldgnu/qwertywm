@@ -167,6 +167,8 @@ func colorString(c uint32) string {
 
 // Snapshot builds a serializable copy of the model, including the computed
 // arrangement so callers see actual geometry rather than internal state.
+// The returned value (including its Bindings slice) is intended as
+// read-only snapshot data and must not be mutated by callers.
 func (m *Model) Snapshot() Snapshot {
 	arr := m.Arrange()
 

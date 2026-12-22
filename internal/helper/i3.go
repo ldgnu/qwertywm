@@ -62,68 +62,69 @@ func ReadI3Message(r io.Reader) (mtype uint32, payload []byte, err error) {
 	return mtype, payload, nil
 }
 
-// i3 tree node shapes. Separate types are used because each node kind has
-// exactly the key set waybar expects (no extra fields).
+// i3 tree node shapes. Fields are declared in the exact lexicographic
+// order encoding/json produces for the map[string]any built by BuildTree,
+// so MarshalTreeJSON is byte-for-byte identical to marshalling that map.
 type i3Rect struct {
+	Height int `json:"height"`
+	Width  int `json:"width"`
 	X      int `json:"x"`
 	Y      int `json:"y"`
-	Width  int `json:"width"`
-	Height int `json:"height"`
 }
 
 type i3Con struct {
-	ID            int    `json:"id"`
-	Type          string `json:"type"`
-	Name          string `json:"name"`
 	AppID         string `json:"app_id"`
-	Focused       bool   `json:"focused"`
-	Visible       bool   `json:"visible"`
-	Urgent        bool   `json:"urgent"`
-	Nodes         []any  `json:"nodes"`
 	FloatingNodes []any  `json:"floating_nodes"`
+	Focused       bool   `json:"focused"`
+	ID            int    `json:"id"`
+	Name          string `json:"name"`
+	Nodes         []any  `json:"nodes"`
+	Type          string `json:"type"`
+	Urgent        bool   `json:"urgent"`
+	Visible       bool   `json:"visible"`
 	Window        any    `json:"window"`
 }
 
 type i3Workspace struct {
+	FloatingNodes  []any   `json:"floating_nodes"`
+	Focused        bool    `json:"focused"`
 	ID             int     `json:"id"`
-	Type           string  `json:"type"`
 	Name           string  `json:"name"`
+	Nodes          []i3Con `json:"nodes"`
 	Num            int     `json:"num"`
 	Output         string  `json:"output"`
-	Visible        bool    `json:"visible"`
-	Focused        bool    `json:"focused"`
-	Urgent         bool    `json:"urgent"`
-	Representation string  `json:"representation"`
-	Nodes          []i3Con `json:"nodes"`
-	FloatingNodes  []any   `json:"floating_nodes"`
-	Window         any     `json:"window"`
 	Rect           i3Rect  `json:"rect"`
+	Representation string  `json:"representation"`
+	Type           string  `json:"type"`
+	Urgent         bool    `json:"urgent"`
+	Visible        bool    `json:"visible"`
+	Window         any     `json:"window"`
 }
 
 type i3Output struct {
-	ID            int           `json:"id"`
-	Type          string        `json:"type"`
-	Name          string        `json:"name"`
-	Focused       bool          `json:"focused"`
-	Nodes         []i3Workspace `json:"nodes"`
-	FloatingNodes []any         `json:"floating_nodes"`
-	Rect          i3Rect        `json:"rect"`
-	Visible       bool          `json:"visible"`
 	Active        bool          `json:"active"`
-	Urgent        bool          `json:"urgent"`
+	FloatingNodes []any         `json:"floating_nodes"`
+	Focused       bool          `json:"focused"`
+	ID            int           `json:"id"`
 	Layout        string        `json:"layout"`
+	Name          string        `json:"name"`
+	Nodes         []i3Workspace `json:"nodes"`
+	Rect          i3Rect        `json:"rect"`
+	Type          string        `json:"type"`
+	Urgent        bool          `json:"urgent"`
+	Visible       bool          `json:"visible"`
 }
 
 type i3Root struct {
-	ID            int        `json:"id"`
-	Type          string     `json:"type"`
-	Name          string     `json:"name"`
-	Nodes         []i3Output `json:"nodes"`
 	FloatingNodes []any      `json:"floating_nodes"`
 	Focused       bool       `json:"focused"`
-	Visible       bool       `json:"visible"`
-	Urgent        bool       `json:"urgent"`
+	ID            int        `json:"id"`
+	Name          string     `json:"name"`
+	Nodes         []i3Output `json:"nodes"`
 	Rect          i3Rect     `json:"rect"`
+	Type          string     `json:"type"`
+	Urgent        bool       `json:"urgent"`
+	Visible       bool       `json:"visible"`
 }
 
 var (
