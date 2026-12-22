@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# theme-cycle — atajo: aplica el siguiente tema del ciclo y notifica.
+# bw -> blade-1982 -> blade-2049 -> blade-joi -> bw
+set -euo pipefail
+SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+for _lib in "$SELF_DIR/../lib/theme-lib.sh" \
+            "${XDG_DATA_HOME:-$HOME/.local/share}/qwerty-themes/themes/lib/theme-lib.sh"; do
+  if [ -f "$_lib" ]; then . "$_lib"; break; fi
+done
+[ -n "${THEMES_DIR:-}" ] || { echo "theme-cycle: falta theme-lib.sh" >&2; exit 1; }
+
+cur="$("$SELF_DIR/theme-current" | awk '{print $1}')"
+case "$cur" in
+  bw) next=blade-1982 ;;
+  blade-1982) next=blade-2049 ;;
+  blade-2049) next=blade-joi ;;
+  blade-joi) next=matrix ;;
+  matrix) next=bw ;;
+  *) next=bw ;;
+esac
+theme-apply --go "$next"
+notify-send -a Qwerty "Tema" "$next" || true

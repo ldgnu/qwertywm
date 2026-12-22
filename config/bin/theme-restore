@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# theme-restore — backups con manifest + rollback.
+#
+#   theme-restore --list
+#   theme-restore --verify [ts|latest]     # solo lee, no escribe
+#   theme-restore --go <ts|latest>         # restaura (verifica sha antes)
+#   theme-restore --prune [N] --go         # conserva los últimos N (default 10)
+set -euo pipefail
+SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+for _lib in "$SELF_DIR/../lib/theme-lib.sh" \
+            "${XDG_DATA_HOME:-$HOME/.local/share}/qwerty-themes/themes/lib/theme-lib.sh"; do
+  if [ -f "$_lib" ]; then . "$_lib"; break; fi
+done
+if [ -z "${THEMES_DIR:-}" ]; then
+  echo "$(basename "$0"): no encuentro theme-lib.sh (repo o instalado)" >&2
+  exit 1
+fi
+
+list_backups() { ls -d "$CFG"/.theme-backup-* 2>/dev/null | sort || true; }
+
+pick() { # <ts|latest|""> -> dir
+  local want="${1:-latest}" all dir
+  all="$(list_backups)"
+  [ -n "$all" ] || return 1
+  if [ "$want" = "latest" ]; then dir="$(echo "$all" | tail -1)"
+  else dir="$(echo "$all" | grep -F "/.theme-backup-$want" | tail -1)"; fi
+  [ -n "$dir" ] || return 1
+  echo "$dir"
+}
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  --list)
+    all="$(list_backups)"
+    if [ -z "$all" ]; then echo "sin backups"; exit 0; fi
+    while IFS= read -r d; do
+      ts="$(basename "$d" | sed 's/^\.theme-backup-//')"
+      n="$(grep -c . "$d/manifest.tsv" 2>/dev/null || true)"
+      meta="$(python3 - "$d/meta.json" <<'PY'
+import json, sys
+try: d=json.load(open(sys.argv[1]))
+except Exception: print("?"); raise SystemExit
+print(f'{d.get("tema_origen","?")} -> {d.get("tema_destino","?")}')
+PY
+)"
+      printf '%s  %-24s  %s archivos\n' "$ts" "$meta" "${n:-0}"
+    done <<< "$all"
+    ;;
+  --verify)
+    d="$(pick "${1:-latest}")" || { echo "no hay backups" >&2; exit 1; }
+    if backup_verify "$d"; then echo "verify OK: $d"; else echo "verify FALLA: $d" >&2; exit 1; fi
+    ;;
+  --go)
+    want="${1:-}"
+    [ -n "$want" ] || { echo "uso: theme-restore --go <ts|latest>" >&2; exit 2; }
+    d="$(pick "$want")" || { echo "backup no encontrado: $want" >&2; exit 1; }
+    backup_verify "$d" || { echo "backup inconsistente; no restauro" >&2; exit 1; }
+    lock_acquire || exit 4
+    while IFS=$'\t' read -r rel prev new mode; do
+      dst="$(resolve_rel "$rel")"
+      if [ "$prev" = "-" ]; then
+        [ "$rel" = "@state/foot.ini" ] && continue
+        rm -f "$dst"
+      else
+        install_atomic "$d/files/$rel" "$dst" "$mode"
+      fi
+    done < "$d/manifest.tsv"
+    reload_all || true
+    echo "restaurado: $d"
+    ;;
+  --reload)
+    reload_all || true
+    ;;
+  --prune)
+    n=10
+    if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then n="$1"; shift; fi
+    [ "${1:-}" = "--go" ] || { echo "prune requiere --go" >&2; exit 2; }
+    case "$n" in ''|*[!0-9]*) echo "prune: N inválido: $n" >&2; exit 2 ;; esac
+    all="$(list_backups)"
+    echo "$all" | head -n "-$n" | while IFS= read -r d; do [ -n "$d" ] && rm -rf "$d" && echo "borrado $d"; done
+    ;;
+  -h|--help|"")
+    sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+    ;;
+  *) echo "opción desconocida: $cmd" >&2; exit 2 ;;
+esac

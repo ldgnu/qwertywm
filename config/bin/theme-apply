@@ -252,7 +252,44 @@ else
   plan "$CFG/cava/themes/$TEMA" "$SCRATCH/cava" 644
   plan_text "$CFG/cava/config" "clave (insertar)" "theme = $CFG/cava/themes/$TEMA"
 fi
-plan_text "$CFG/opencode/cli.json" "system" "OpenCode hereda la paleta de la terminal"
+if [ "$NO_OPENCODE" -eq 1 ]; then
+  plan_text "$CFG/opencode/cli.json" "skip (--no-opencode)" ""
+  for _t in $THEME_LIST; do
+    plan_text "$CFG/opencode/themes/$_t.json" "skip (--no-opencode)" ""
+  done
+else
+  for _t in $THEME_LIST; do
+    _src="$SCRATCH/opencode-$_t.json"
+    if ! python3 "$THEMES_DIR/tools/gen-opencode-theme.py" "$(theme_palette "$_t")" > "$_src"; then
+      echo "opencode: falló gen-opencode-theme.py para $_t" >&2
+      exit 3
+    fi
+    plan "$CFG/opencode/themes/$_t.json" "$_src" 644
+  done
+  _cli="$SCRATCH/opencode-cli.json"
+  python3 - "$CFG/opencode/cli.json" "$_cli" "$TEMA" <<'PYOC'
+import json, sys
+from pathlib import Path
+src, dst, tema = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+if src.is_file():
+    try:
+        data = json.loads(src.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise SystemExit(f"opencode: cli.json inválido: {exc}")
+    if not isinstance(data, dict):
+        raise SystemExit("opencode: cli.json no es un objeto JSON")
+else:
+    data = {}
+theme = data.get("theme")
+if not isinstance(theme, dict):
+    theme = {}
+theme["name"] = tema
+theme["mode"] = "dark"
+data["theme"] = theme
+dst.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+PYOC
+  plan "$CFG/opencode/cli.json" "$_cli" "$(stat -c %a "$CFG/opencode/cli.json" 2>/dev/null || echo 644)"
+fi
 
 if [ "$NO_BASH" -eq 1 ]; then
   plan_text "$CFG/bash/prompt.sh" "skip (--no-bash)" ""
@@ -359,6 +396,10 @@ BK_RELS=(
   "@cfg/kitty/themes/blade-2049.conf"
   "@cfg/kitty/scanlines.png" "@cfg/kitty/font.conf"
   "@cfg/rolight/theme.css" "@cfg/bash/prompt.sh" "@cfg/waybar/colors.json"
+  "@cfg/opencode/cli.json"
+  "@cfg/opencode/themes/bw.json" "@cfg/opencode/themes/blade-1982.json"
+  "@cfg/opencode/themes/blade-2049.json" "@cfg/opencode/themes/blade-joi.json"
+  "@cfg/opencode/themes/matrix.json"
 )
 if [ -n "$ZEN_DIR" ]; then
   BK_RELS+=("@cfg/${ZEN_DIR#"$CFG"/}/userChrome.css" "@cfg/${ZEN_DIR#"$CFG"/}/userContent.css")
@@ -420,17 +461,21 @@ else
   ZEN_STATUS=skipped; echo "zen: skipped (sin perfil con chrome/userChrome.css)"
 fi
 
-if [ -f "$CFG/opencode/cli.json" ]; then
+if [ "$NO_OPENCODE" -eq 1 ]; then
+  echo "opencode: skipped (--no-opencode)"
+elif [ -f "$CFG/opencode/cli.json" ]; then
   _oc=$(python3 - "$CFG/opencode/cli.json" <<'PYOC'
 import json,sys
 d=json.load(open(sys.argv[1]))
-print((d.get("theme") or {}).get("name",""))
+t=d.get("theme") or {}
+print(t.get("name",""), t.get("mode",""))
 PYOC
 )
-  if [ "$_oc" = "system" ]; then
-    echo "opencode: system (hereda la terminal; /themes o reinicio de TUI para re-leer)"
+  _oc_name="${_oc%% *}"; _oc_mode="${_oc#* }"
+  if [ "$_oc_name" = "$TEMA" ] && [ "$_oc_mode" = "dark" ]; then
+    echo "opencode: tema $_oc_name (mode $_oc_mode); reiniciar TUI para descubrir temas nuevos (/themes para cambiar)"
   else
-    echo "opencode: aviso: cli.json theme.name=$_oc (se esperaba system)" >&2
+    echo "opencode: aviso: cli.json theme=$_oc (se esperaba $TEMA dark)" >&2
   fi
 fi
 

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# theme-current — imprime "tema pool rev". Sin estado: "sin aplicar" (exit 0).
+set -euo pipefail
+SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+for _lib in "$SELF_DIR/../lib/theme-lib.sh" \
+            "${XDG_DATA_HOME:-$HOME/.local/share}/qwerty-themes/themes/lib/theme-lib.sh"; do
+  if [ -f "$_lib" ]; then . "$_lib"; break; fi
+done
+if [ -z "${THEMES_DIR:-}" ]; then
+  echo "$(basename "$0"): no encuentro theme-lib.sh (repo o instalado)" >&2
+  exit 1
+fi
+
+if [ ! -f "$STATE/current" ]; then
+  echo "sin aplicar"
+  exit 0
+fi
+TEMA="$(cat "$STATE/current")"
+POOL="-"; REV="-"
+if [ -f "$STATE/last-apply.json" ]; then
+  read -r POOL REV < <(python3 - "$STATE/last-apply.json" <<'PY'
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    print("- -"); raise SystemExit
+print(d.get("pool", "-"), d.get("repo_rev", "-"))
+PY
+)
+fi
+echo "$TEMA $POOL $REV"
