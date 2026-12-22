@@ -81,7 +81,7 @@ func cmdBind(m *Model, args []string) (string, error) {
 		return "", err
 	}
 	m.Bindings[bindingKey{sym, mods}] = Binding{Keysym: sym, Mods: mods, Command: append([]string(nil), args[1:]...)}
-	m.bindingsCacheInvalid = true
+	m.invalidateBindingsCache()
 	m.markChanged()
 	return "", nil
 }
@@ -100,7 +100,7 @@ func cmdUnbind(m *Model, args []string) (string, error) {
 		return "", cmdErrf("no binding for %q", args[0])
 	}
 	delete(m.Bindings, key)
-	m.bindingsCacheInvalid = true
+	m.invalidateBindingsCache()
 	m.markChanged()
 	return "", nil
 }
@@ -130,7 +130,7 @@ func cmdBindPointer(m *Model, args []string) (string, error) {
 		pb.Command = append([]string(nil), args[1:]...)
 	}
 	m.PointerBindings[pointerBindingKey{btn, mods}] = pb
-	m.bindingsCacheInvalid = true
+	m.invalidateBindingsCache()
 	m.markChanged()
 	return "", nil
 }
@@ -149,7 +149,7 @@ func cmdUnbindPointer(m *Model, args []string) (string, error) {
 		return "", cmdErrf("no pointer binding for %q", args[0])
 	}
 	delete(m.PointerBindings, key)
-	m.bindingsCacheInvalid = true
+	m.invalidateBindingsCache()
 	m.markChanged()
 	return "", nil
 }

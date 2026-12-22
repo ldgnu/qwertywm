@@ -98,6 +98,7 @@ func (m *Model) RestoreConfigState(s ConfigState) {
 	for k, v := range s.PointerBindings {
 		m.PointerBindings[k] = v
 	}
+	m.invalidateBindingsCache()
 	m.Rules = append([]Rule(nil), s.Rules...)
 	m.KeyboardLayouts = append([]KeyboardLayout(nil), s.KeyboardLayouts...)
 	m.InputSettings = append([]InputSetting(nil), s.InputSettings...)
@@ -120,6 +121,7 @@ func (m *Model) ResetConfigState() {
 	}
 	m.Bindings = make(map[bindingKey]Binding)
 	m.PointerBindings = make(map[pointerBindingKey]PointerBinding)
+	m.invalidateBindingsCache()
 	m.Rules = nil
 	m.KeyboardLayouts = nil
 	m.InputSettings = nil

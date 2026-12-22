@@ -298,6 +298,13 @@ func (m *Model) Snapshot() Snapshot {
 	return s
 }
 
+// invalidateBindingsCache drops the cached binding snapshot after any
+// wholesale replacement or edit of Bindings/PointerBindings.
+func (m *Model) invalidateBindingsCache() {
+	m.bindingSnapshots = nil
+	m.bindingsCacheInvalid = true
+}
+
 // cachedBindingSnapshots rebuilds the sorted snapshot of key and pointer
 // bindings only when a binding changed, so repeated snapshots (events and
 // get state) do not re-chord and re-sort every binding.
