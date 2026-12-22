@@ -13,10 +13,12 @@ bin=/home/ldgnu/.local/bin
 
 # ── Apariencia ──
 qwertywmctl set border-width 2
-qwertywmctl set border-color-focused 0xffffff
-qwertywmctl set border-color-unfocused 0x333333
-qwertywmctl set border-color-urgent 0xffffff
 qwertywmctl set smart-borders on
+# Los colores de borde salen de la paleta del tema activo (theme-borders ->
+# focused=accent, unfocused=bg2, urgent=alert). Se re-aplican en cada
+# carga/hot-reload porque ResetConfigState resetea los bordes a default; el
+# fallback silencioso evita abortar la config si no hay tema/WM todavía.
+"$bin/theme-borders" --go >/dev/null 2>&1 || true
 qwertywmctl set gaps 2 2
 qwertywmctl set smart-gaps on
 # Legacy tile-only layout params (default layout is the splith tiling tree):

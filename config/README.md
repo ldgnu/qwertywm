@@ -36,6 +36,16 @@ ventanas, los workspaces y sus layouts actuales se preservan, igual que el
 - `Super+Shift+c` (o `qwertywmctl reload-config`) fuerza una recarga manual.
 - Un binario nuevo de qwertywm necesita `Super+Shift+r` (restart).
 
+### Bordes y tema activo
+
+El reset de cada recarga también devuelve los colores de borde a default, así
+que `config/qwertywm/config` no fija colores: después de `border-width 2` y
+`smart-borders on` llama a `$bin/theme-borders --go`, que aplica la paleta del
+tema activo (`~/.local/state/themes/current`) a focused/unfocused/urgent. Como
+el bloque corre en cada sourceo, los bordes siguen al tema tras un hot-reload,
+`Super+Shift+c` o `Super+Shift+t`/`theme-cycle`; si falla o no hay tema, el
+fallback silencioso (`|| true`) deja seguir la carga de la config.
+
 ## Arranque de la sesión
 
 La sesión se inicia con `config/bin/start-qwertywm`, que prepara el entorno
