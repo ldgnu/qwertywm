@@ -13,6 +13,9 @@ import (
 func reloadTestBridge(t *testing.T, config string) (*Bridge, *core.Model) {
 	t.Helper()
 	dir := t.TempDir()
+	// Keep the async config-ready marker out of the user's runtime dir.
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	t.Setenv("QWERTYWM_CONFIG_READY", "")
 	path := filepath.Join(dir, "config")
 	if err := os.WriteFile(path, []byte(config), 0o644); err != nil {
 		t.Fatal(err)

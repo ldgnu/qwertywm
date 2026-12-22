@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"qwertywm/ipc"
 )
 
 const (
@@ -19,10 +21,12 @@ const (
 	defaultRestartKillGrace  = 2 * time.Second
 	defaultRestartHardGrace  = 1 * time.Second
 	restartSocketWaitTimeout = 3 * time.Second
+	restartConfigWaitTimeout = 3 * time.Second
 
 	restartPollInterval       = 100 * time.Millisecond
 	restartSocketPollInterval = 50 * time.Millisecond
 	restartKillPollInterval   = 50 * time.Millisecond
+	restartConfigPollInterval = 50 * time.Millisecond
 )
 
 const restartUsage = `usage: qwertywm-helper restart [--timeout 5s]
@@ -48,25 +52,27 @@ type RestartOptions struct {
 	SnapshotPath    string
 	QwertywmLogPath string
 	ConfigPath      string
+	ConfigReadyPath string
 }
 
 // RestartDeps are the injectable side effects of the restart runner.
 type RestartDeps struct {
-	State     func(timeout time.Duration) (State, error)
-	Command   func(timeout time.Duration, args ...string) error
-	FindPIDs  func() ([]int, error)
-	Alive     func(pid int) bool
-	Signal    func(pid int, sig syscall.Signal) error
-	Exe       func(pid int) (string, error)
-	Binaries  func(oldExe string) []string
-	Launch    func(binary, configPath, logPath string) (int, error)
-	Notify    func(title, msg string)
-	Now       func() time.Time
-	Sleep     func(time.Duration)
-	KillGrace time.Duration
-	Log       func(string)
-	Out       io.Writer
-	Err       io.Writer
+	State             func(timeout time.Duration) (State, error)
+	Command           func(timeout time.Duration, args ...string) error
+	FindPIDs          func() ([]int, error)
+	Alive             func(pid int) bool
+	Signal            func(pid int, sig syscall.Signal) error
+	Exe               func(pid int) (string, error)
+	Binaries          func(oldExe string) []string
+	Launch            func(binary, configPath, logPath string) (int, error)
+	ConfigReadyExists func(path string) bool
+	Notify            func(title, msg string)
+	Now               func() time.Time
+	Sleep             func(time.Duration)
+	KillGrace         time.Duration
+	Log               func(string)
+	Out               io.Writer
+	Err               io.Writer
 }
 
 // RestartReport summarizes a restart attempt.
@@ -183,7 +189,11 @@ func defaultRestartDeps() RestartDeps {
 		Binaries: func(oldExe string) []string {
 			return resolveQwertywmBinaries(oldExe, os.Getenv, exec.LookPath, isExecutable)
 		},
-		Launch:    launchQwertywmDetached,
+		Launch: launchQwertywmDetached,
+		ConfigReadyExists: func(path string) bool {
+			_, err := os.Stat(path)
+			return err == nil
+		},
 		Notify:    notifySend,
 		Now:       time.Now,
 		Sleep:     time.Sleep,
@@ -244,6 +254,9 @@ func mergeRestartDeps(o RestartDeps) RestartDeps {
 	}
 	if o.Launch != nil {
 		b.Launch = o.Launch
+	}
+	if o.ConfigReadyExists != nil {
+		b.ConfigReadyExists = o.ConfigReadyExists
 	}
 	if o.Notify != nil {
 		b.Notify = o.Notify
@@ -331,6 +344,9 @@ func runRestart(opts RestartOptions, deps RestartDeps) int {
 	if opts.ConfigPath == "" {
 		opts.ConfigPath = restartConfigPath()
 	}
+	if opts.ConfigReadyPath == "" {
+		opts.ConfigReadyPath = ipc.ConfigReadyPath()
+	}
 	deps = mergeRestartDeps(deps)
 	now := deps.Now
 	sleep := deps.Sleep
@@ -381,6 +397,12 @@ func runRestart(opts RestartOptions, deps RestartDeps) int {
 		logf("otro restart está en curso (lock %s); omitiendo", opts.LockPath)
 		if deps.Out != nil {
 			fmt.Fprintln(deps.Out, "restart skipped: otro restart en curso")
+		}
+		if deps.Err != nil {
+			fmt.Fprintln(deps.Err, "qwertywm-helper restart: otro restart está en curso")
+		}
+		if deps.Notify != nil {
+			deps.Notify("qwertywm restart", "otro restart está en curso")
 		}
 		return 0
 	}
@@ -433,41 +455,29 @@ func runRestart(opts RestartOptions, deps RestartDeps) int {
 		}
 	}
 
+	// Resolve and validate executable candidates BEFORE killing the old WM.
+	// If nothing is runnable, abort and leave the current WM alive.
+	binaries := deps.Binaries(oldExe)
+	if envBin := os.Getenv("QWERTYWM_BIN"); envBin != "" && !containsString(binaries, filepath.Clean(envBin)) {
+		logf("aviso: QWERTYWM_BIN=%q no es ejecutable; se descarta", envBin)
+	}
+	if len(binaries) == 0 {
+		logf("no hay binario qwertywm válido y ejecutable")
+		return finish(false, "no hay binario qwertywm válido y ejecutable (revisá QWERTYWM_BIN, PATH u origen del WM actual)")
+	}
+	logf("candidatos qwertywm: %v", binaries)
+
 	// Terminate the old WM (SIGTERM, then SIGKILL after the grace period).
-	for _, pid := range pids {
-		if !deps.Alive(pid) {
-			continue
-		}
-		if err := deps.Signal(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
-			logf("no se pudo enviar SIGTERM a pid %d: %v", pid, err)
-			return finish(false, fmt.Sprintf("no se pudo terminar qwertywm (pid %d): %v", pid, err))
-		}
+	if err := terminatePIDs(pids, deps, now, sleep); err != nil {
+		logf("no se pudo terminar qwertywm viejo: %v", err)
+		return finish(false, fmt.Sprintf("no se pudo terminar qwertywm: %v", err))
 	}
-	logf("SIGTERM enviado a qwertywm pid(s) %v", pids)
-	if !waitPIDsDead(pids, deps.Alive, now, sleep, deps.KillGrace) {
-		for _, pid := range pids {
-			if deps.Alive(pid) {
-				if err := deps.Signal(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-					logf("no se pudo enviar SIGKILL a pid %d: %v", pid, err)
-					return finish(false, fmt.Sprintf("no se pudo matar qwertywm (pid %d): %v", pid, err))
-				}
-			}
-		}
-		if !waitPIDsDead(pids, deps.Alive, now, sleep, defaultRestartHardGrace) {
-			alive := alivePIDs(pids, deps.Alive)
-			logf("qwertywm sigue vivo tras SIGKILL: %v", alive)
-			return finish(false, fmt.Sprintf("qwertywm no terminó tras SIGKILL (pid %v)", alive))
-		}
-		logf("SIGKILL enviado a qwertywm pid(s) %v", pids)
-	}
+	logf("qwertywm viejo terminado (pid(s) %v)", pids)
 
 	// Launch the new binary, waiting for its control socket. If a candidate
-	// fails to start (or exits before opening the socket), try the next one
-	// (e.g. the old binary path) so the session is not left without a WM.
-	binaries := deps.Binaries(oldExe)
-	if len(binaries) == 0 {
-		return finish(false, "no se encontró el binario qwertywm (definí QWERTYWM_BIN)")
-	}
+	// fails to start, exits, or never opens the socket, terminate that
+	// attempt and try the next candidate (e.g. the old binary path) so the
+	// session is not left without a WM or with a hung process.
 	socketWait := minDuration(restartSocketWaitTimeout, opts.Timeout)
 	var (
 		newPID   int
@@ -475,7 +485,16 @@ func runRestart(opts RestartOptions, deps RestartDeps) int {
 		launched bool
 		lastErr  error
 	)
+	removeConfigMarker := func() {
+		if opts.ConfigReadyPath == "" || opts.ConfigReadyPath == "-" {
+			return
+		}
+		if err := os.Remove(opts.ConfigReadyPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			logf("aviso: no se pudo borrar marker de config %s: %v", opts.ConfigReadyPath, err)
+		}
+	}
 	for _, bin := range binaries {
+		removeConfigMarker()
 		pid, lerr := deps.Launch(bin, opts.ConfigPath, opts.QwertywmLogPath)
 		if lerr != nil {
 			lastErr = lerr
@@ -516,11 +535,15 @@ func runRestart(opts RestartOptions, deps RestartDeps) int {
 			break
 		}
 		if deps.Alive(pid) {
+			logf("qwertywm nuevo (pid %d) no abrió el socket en %v; terminándolo y probando el siguiente candidato", pid, socketWait)
+			if kerr := terminatePIDs([]int{pid}, deps, now, sleep); kerr != nil {
+				logf("no se pudo terminar intento qwertywm (pid %d): %v", pid, kerr)
+				return finish(false, fmt.Sprintf("un intento de qwertywm (pid %d) no terminó: %v", pid, kerr))
+			}
 			lastErr = fmt.Errorf("el socket no respondió en %v: %v", socketWait, stateErr)
-			logf("qwertywm nuevo (pid %d) sigue vivo pero no abrió el socket", pid)
-			break
+		} else {
+			lastErr = fmt.Errorf("terminó antes de abrir el socket: %v", stateErr)
 		}
-		lastErr = fmt.Errorf("terminó antes de abrir el socket: %v", stateErr)
 	}
 	if !launched {
 		msg := "no se pudo iniciar qwertywm"
@@ -530,6 +553,30 @@ func runRestart(opts RestartOptions, deps RestartDeps) int {
 		return finish(false, msg)
 	}
 	report.NewPID = newPID
+
+	// Wait for the new qwertywm to finish sourcing its config before
+	// touching workspaces/layouts. The config runs asynchronously and can
+	// otherwise overwrite restored layouts (e.g. set default-layout).
+	if opts.ConfigReadyPath != "" && opts.ConfigReadyPath != "-" {
+		configWait := minDuration(restartConfigWaitTimeout, opts.Timeout)
+		configDeadline := now().Add(configWait)
+		ready := deps.ConfigReadyExists(opts.ConfigReadyPath)
+		for !ready {
+			if !now().Before(configDeadline) {
+				logf("aviso: marker de config %s no apareció en %v; se continúa con el restore", opts.ConfigReadyPath, configWait)
+				break
+			}
+			rem := configDeadline.Sub(now())
+			if rem <= 0 {
+				break
+			}
+			sleep(minDuration(restartConfigPollInterval, rem))
+			ready = deps.ConfigReadyExists(opts.ConfigReadyPath)
+		}
+		if ready {
+			logf("config aplicada (marker %s)", opts.ConfigReadyPath)
+		}
+	}
 
 	// Wait (bounded) for the fresh WM to report all old windows. River
 	// re-sends these existing windows, with new ids but the same identifier.
@@ -621,6 +668,34 @@ func waitPIDsDead(pids []int, alive func(int) bool, now func() time.Time, sleep 
 	}
 }
 
+// terminatePIDs sends SIGTERM, waits the configured grace period, then
+// SIGKILLs survivors and waits a short hard grace. It returns an error if any
+// pid is still alive afterwards, so callers never proceed while a failed old
+// WM or candidate process is hanging around.
+func terminatePIDs(pids []int, deps RestartDeps, now func() time.Time, sleep func(time.Duration)) error {
+	live := alivePIDs(pids, deps.Alive)
+	if len(live) == 0 {
+		return nil
+	}
+	for _, pid := range live {
+		if err := deps.Signal(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return fmt.Errorf("SIGTERM a pid %d: %v", pid, err)
+		}
+	}
+	if waitPIDsDead(live, deps.Alive, now, sleep, deps.KillGrace) {
+		return nil
+	}
+	for _, pid := range alivePIDs(live, deps.Alive) {
+		if err := deps.Signal(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return fmt.Errorf("SIGKILL a pid %d: %v", pid, err)
+		}
+	}
+	if waitPIDsDead(live, deps.Alive, now, sleep, defaultRestartHardGrace) {
+		return nil
+	}
+	return fmt.Errorf("pid(s) %v siguen vivos tras SIGKILL", alivePIDs(live, deps.Alive))
+}
+
 func alivePIDs(pids []int, alive func(int) bool) []int {
 	var out []int
 	for _, p := range pids {
@@ -638,6 +713,9 @@ func resolveQwertywmBinaries(oldExe string, getenv func(string) string, lookPath
 			return
 		}
 		p = filepath.Clean(p)
+		if !isExec(p) {
+			return
+		}
 		for _, x := range out {
 			if x == p {
 				return
@@ -645,18 +723,20 @@ func resolveQwertywmBinaries(oldExe string, getenv func(string) string, lookPath
 		}
 		out = append(out, p)
 	}
+	// Explicit override first, validated as executable.
 	if p := getenv("QWERTYWM_BIN"); p != "" {
 		add(p)
 	}
-	if isExec("/usr/local/bin/qwertywm") {
-		add("/usr/local/bin/qwertywm")
-	}
+	// Prefer the binary resolved from PATH (where the user installed the new
+	// qwertywm), then the current WM's executable path, and only then the
+	// conventional /usr/local/bin fallback.
 	if p, err := lookPath("qwertywm"); err == nil {
 		add(p)
 	}
-	if oldExe != "" && isExec(oldExe) {
-		add(oldExe)
+	if oldExe != "" {
+		add(cleanProcExe(oldExe))
 	}
+	add("/usr/local/bin/qwertywm")
 	return out
 }
 

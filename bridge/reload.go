@@ -28,7 +28,7 @@ func (b *Bridge) reloadConfig() error {
 	}
 	prev := b.model.SnapshotConfigState()
 	b.model.ResetConfigState()
-	if err := b.spawn(". " + shellQuote(b.ConfigPath)); err != nil {
+	if err := b.spawnReloadConfig(". " + shellQuote(b.ConfigPath)); err != nil {
 		b.model.RestoreConfigState(prev)
 		b.log.Warn("config reload failed; restored previous config state", "path", b.ConfigPath, "err", err)
 		return err

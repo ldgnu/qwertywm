@@ -128,11 +128,19 @@ correlacionando cada ventana por su `identifier` de river v4 (fallback
 Detalles:
 
 - Toma el snapshot con `get state`, lo guarda temporalmente en
-  `$XDG_RUNTIME_DIR/qwertywm-restart-<pid>.json` (`0600`, se borra al terminar),
-  mata el `qwertywm` de esta sesión (`SIGTERM`, `SIGKILL` tras 2 s), lanza el
-  binario nuevo desacoplado (`QWERTYWM_BIN`, `/usr/local/bin/qwertywm`,
-  `PATH` o el binario viejo como fallback) con `-config`, y espera el socket
-  (hasta 3 s) y las ventanas (hasta `--timeout`, default 5 s).
+  `$XDG_RUNTIME_DIR/qwertywm-restart-<pid>.json` (`0600`; se borra al terminar,
+  y si el proceso muere de forma anormal queda como diagnóstico para
+  inspeccionar/borrar a mano), valida primero que haya un binario `qwertywm`
+  ejecutable (`QWERTYWM_BIN`, `PATH`, exe del WM actual, `/usr/local/bin`
+  como fallback) sin matar el WM viejo si no hay candidatos, mata el
+  `qwertywm` de esta sesión (`SIGTERM`, `SIGKILL` tras 2 s), lanza el binario
+  nuevo desacoplado con `-config`, y espera el socket (hasta 3 s), el marker
+  `$XDG_RUNTIME_DIR/qwertywm-config.ready` que escribe qwertywm al terminar
+  de sourcear la config (hasta `min(3s, --timeout)`; si no aparece avisa y
+  sigue) y las ventanas (hasta `--timeout`, default 5 s). Recién después
+  aplica `restore-workspace`/`restore-window`, así la carga async de config
+  no pisa layouts restaurados. Si un candidato lanzado no abre el socket en
+  su ventana se termina (`SIGTERM`/`SIGKILL`) y se prueba el siguiente.
 - Usa flock en `$XDG_RUNTIME_DIR/qwertywm-restart.lock` para evitar reinicios
   concurrentes y mantiene el lock de restore (`qwertywm-restore.lock`) durante
   el proceso para que el daemon postergue `session.json` hasta tener estado
@@ -141,6 +149,6 @@ Detalles:
   (`restart ok: ventanas restauradas N/M en Xms`); el log del WM nuevo va a
   `~/.cache/qwertywm/qwertywm.log`. Si algo falla intenta el binario de respaldo,
   avisa con `notify-send` si está disponible y sale con error legible.
-- Overrides útiles: `QWERTYWM_BIN`, `QWERTYWM_CONFIG`, `QWERTYWM_RESTART_LOG`,
-  `QWERTYWM_LOG`, `QWERTYWM_RESTART_LOCK`, `QWERTYWM_RESTART_SNAPSHOT` y
-  `QWERTYWM_RESTORE_LOCK`.
+- Overrides útiles: `QWERTYWM_BIN`, `QWERTYWM_CONFIG`, `QWERTYWM_CONFIG_READY`,
+  `QWERTYWM_RESTART_LOG`, `QWERTYWM_LOG`, `QWERTYWM_RESTART_LOCK`,
+  `QWERTYWM_RESTART_SNAPSHOT` y `QWERTYWM_RESTORE_LOCK`.

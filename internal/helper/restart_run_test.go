@@ -22,6 +22,7 @@ func restartTestOpts(t *testing.T) RestartOptions {
 		SnapshotPath:    filepath.Join(dir, "snapshot.json"),
 		QwertywmLogPath: filepath.Join(dir, "logs", "qwertywm.log"),
 		ConfigPath:      filepath.Join(dir, "config"),
+		ConfigReadyPath: filepath.Join(dir, "config.ready"),
 	}
 }
 
@@ -39,21 +40,25 @@ type restartLaunchCall struct {
 type fakeRestart struct {
 	clock *fakeClock
 
-	oldState      State
-	newState      State
-	snapshotErr   error
-	findErr       error
-	pids          []int
-	alive         map[int]bool
-	deadOnAlive   map[int]bool
-	binaries      []string
-	launchPID     int
-	launchedPID   int
-	launchHook    func(bin, configPath, logPath string) (int, error)
-	signalHook    func(pid int, sig syscall.Signal) error
-	postStateHook func(call int) (State, error)
-	cmdHook       func(args []string) error
-	killGrace     time.Duration
+	oldState        State
+	newState        State
+	snapshotErr     error
+	findErr         error
+	pids            []int
+	alive           map[int]bool
+	deadOnAlive     map[int]bool
+	binaries        []string
+	launchPID       int
+	launchedPID     int
+	launchHook      func(bin, configPath, logPath string) (int, error)
+	signalHook      func(pid int, sig syscall.Signal) error
+	postStateHook   func(call int) (State, error)
+	cmdHook         func(args []string) error
+	configReadyHook func(path string) bool
+	sleepHook       func(time.Duration)
+	killGrace       time.Duration
+	markerPath      string
+	markerSeen      bool
 
 	snapshotCalls int
 	postCalls     int
@@ -127,7 +132,7 @@ func (f *fakeRestart) deps() RestartDeps {
 		},
 		Exe: func(pid int) (string, error) { return "/old/qwertywm", nil },
 		Binaries: func(oldExe string) []string {
-			if len(f.binaries) > 0 {
+			if f.binaries != nil {
 				return append([]string(nil), f.binaries...)
 			}
 			return []string{"/new/qwertywm"}
@@ -152,9 +157,20 @@ func (f *fakeRestart) deps() RestartDeps {
 			f.alive[pid] = true
 			return pid, nil
 		},
-		Notify:    func(title, msg string) { f.notifies = append(f.notifies, title+": "+msg) },
-		Now:       f.clock.Now,
-		Sleep:     f.clock.Sleep,
+		ConfigReadyExists: func(path string) bool {
+			if f.configReadyHook != nil {
+				return f.configReadyHook(path)
+			}
+			return true
+		},
+		Notify: func(title, msg string) { f.notifies = append(f.notifies, title+": "+msg) },
+		Now:    f.clock.Now,
+		Sleep: func(d time.Duration) {
+			f.clock.Sleep(d)
+			if f.sleepHook != nil {
+				f.sleepHook(d)
+			}
+		},
 		KillGrace: f.killGrace,
 		Log:       func(s string) { f.logs = append(f.logs, s) },
 		Out:       &f.out,
@@ -373,7 +389,7 @@ func TestRunRestartTimeoutMissingWindowReportsPartial(t *testing.T) {
 	}
 }
 
-func TestRunRestartSocketTimeoutKeepsNewAlive(t *testing.T) {
+func TestRunRestartSocketTimeoutKillsAttempt(t *testing.T) {
 	opts := restartTestOpts(t)
 	opts.Timeout = 200 * time.Millisecond
 	old, _ := simpleOldNewState()
@@ -387,19 +403,126 @@ func TestRunRestartSocketTimeoutKeepsNewAlive(t *testing.T) {
 	if !strings.Contains(out, "restart failed") || !strings.Contains(out, "socket no respondió") {
 		t.Errorf("summary = %q", out)
 	}
-	if !f.alive[456] {
-		t.Error("new qwertywm should not be killed on socket timeout")
+	// The hung attempt must be terminated, not left alive.
+	if f.alive[456] {
+		t.Error("new qwertywm attempt should be killed after socket timeout")
 	}
-	for _, s := range f.signals {
-		if s.pid == 456 {
-			t.Errorf("new process was signaled: %+v", f.signals)
-		}
+	if len(f.signals) != 2 || f.signals[0].pid != 123 || f.signals[1].pid != 456 {
+		t.Errorf("signals = %+v, want old 123 + attempt 456 terminated", f.signals)
 	}
 	if len(f.commands) != 0 {
 		t.Errorf("commands executed despite socket timeout: %v", f.commands)
 	}
 	if len(f.notifies) != 1 {
 		t.Errorf("notifications = %v", f.notifies)
+	}
+}
+
+func TestRunRestartWaitsForConfigMarkerBeforeRestoring(t *testing.T) {
+	opts := restartTestOpts(t)
+	opts.Timeout = time.Second
+	old, fresh := simpleOldNewState()
+	f := newFakeRestart(old)
+	start := f.clock.Now()
+	// Stale marker must be removed before launching the new binary.
+	if err := os.WriteFile(opts.ConfigReadyPath, []byte("pid=1\ntime=old\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.launchHook = func(bin, cfg, log string) (int, error) {
+		if _, err := os.Stat(opts.ConfigReadyPath); !os.IsNotExist(err) {
+			t.Errorf("stale config marker still present at launch: %v", err)
+		}
+		return 456, nil
+	}
+	// Socket opens immediately without windows; config marker appears after
+	// 150ms of fake time; window poll must happen after the marker.
+	f.postStateHook = func(call int) (State, error) {
+		if _, err := os.Stat(opts.ConfigReadyPath); err == nil {
+			f.markerSeen = true
+		} else if call > 1 {
+			t.Errorf("window state poll %d happened before config marker", call)
+		}
+		if call == 1 {
+			return State{Outputs: fresh.Outputs, Workspaces: fresh.Workspaces}, nil
+		}
+		return fresh, nil
+	}
+	f.configReadyHook = func(path string) bool {
+		_, err := os.Stat(path)
+		return err == nil
+	}
+	f.sleepHook = func(d time.Duration) {
+		if f.clock.Now().Sub(start) >= 150*time.Millisecond {
+			if err := os.WriteFile(opts.ConfigReadyPath, []byte("pid=2\ntime=new\n"), 0o600); err != nil {
+				t.Errorf("writing marker: %v", err)
+			}
+		}
+	}
+	f.cmdHook = func(args []string) error {
+		if _, err := os.Stat(opts.ConfigReadyPath); err != nil {
+			t.Errorf("restore command %v ran before config marker", args)
+		}
+		return nil
+	}
+	rc := runRestart(opts, f.deps())
+	if rc != 0 {
+		t.Fatalf("rc = %d out=%q logs=%v", rc, f.out.String(), f.logs)
+	}
+	if !f.markerSeen {
+		t.Error("marker was never observed")
+	}
+	// 3 config-wait sleeps (50ms each to reach 150ms) + one window poll.
+	wantPrefix := []time.Duration{50 * time.Millisecond, 50 * time.Millisecond, 50 * time.Millisecond}
+	if len(f.clock.sleeps) < len(wantPrefix) {
+		t.Fatalf("sleeps = %v", f.clock.sleeps)
+	}
+	for i, w := range wantPrefix {
+		if f.clock.sleeps[i] != w {
+			t.Errorf("sleep[%d] = %v, want %v", i, f.clock.sleeps[i], w)
+		}
+	}
+	if len(f.clock.sleeps) != 4 || f.clock.sleeps[3] != 100*time.Millisecond {
+		t.Errorf("sleeps = %v, want 3x50ms config poll then 100ms window poll", f.clock.sleeps)
+	}
+	if !hasCmdPrefix(cmdStrings(f.commands), "restore-window 77 workspace 1 tiled fullscreen off") {
+		t.Errorf("commands = %v", cmdStrings(f.commands))
+	}
+	if !strings.Contains(f.out.String(), "restart ok") || !strings.Contains(f.out.String(), "1/1") {
+		t.Errorf("summary = %q", f.out.String())
+	}
+	joinedLogs := strings.Join(f.logs, "\n")
+	if !strings.Contains(joinedLogs, "config aplicada") {
+		t.Errorf("logs missing config applied: %v", f.logs)
+	}
+}
+
+func TestRunRestartConfigMarkerTimeoutStillRestores(t *testing.T) {
+	opts := restartTestOpts(t)
+	opts.Timeout = 200 * time.Millisecond
+	old, fresh := simpleOldNewState()
+	f := newFakeRestart(old)
+	f.newState = fresh
+	f.configReadyHook = func(string) bool { return false }
+	rc := runRestart(opts, f.deps())
+	if rc != 0 {
+		t.Fatalf("rc = %d, want 0 (restore should proceed after marker timeout) out=%q", rc, f.out.String())
+	}
+	if !hasCmdPrefix(cmdStrings(f.commands), "restore-window 77 workspace 1 tiled fullscreen off") {
+		t.Errorf("commands = %v", cmdStrings(f.commands))
+	}
+	if len(f.commands) == 0 {
+		t.Fatal("no restore commands executed")
+	}
+	// 4 x 50ms config marker polls before the bounded deadline.
+	if len(f.clock.sleeps) != 4 {
+		t.Errorf("sleeps = %v, want 4x50ms marker timeout polling", f.clock.sleeps)
+	}
+	joinedLogs := strings.Join(f.logs, "\n")
+	if !strings.Contains(joinedLogs, "marker de config") || !strings.Contains(joinedLogs, "no apareció") {
+		t.Errorf("logs missing marker timeout warning: %v", f.logs)
+	}
+	if !strings.Contains(f.out.String(), "restart ok") || !strings.Contains(f.out.String(), "1/1") {
+		t.Errorf("summary = %q", f.out.String())
 	}
 }
 
@@ -458,7 +581,78 @@ func TestRunRestartLaunchFailureFallsBackToOldBinary(t *testing.T) {
 		}
 	})
 
-	t.Run("all launches fail", func(t *testing.T) {
+	t.Run("candidate alive at socket timeout is killed and next tried", func(t *testing.T) {
+		opts := restartTestOpts(t)
+		old, fresh := simpleOldNewState()
+		f := newFakeRestart(old)
+		f.binaries = []string{"/stuck/qwertywm", "/good/qwertywm"}
+		f.launchHook = func(bin, cfg, log string) (int, error) {
+			if bin == "/stuck/qwertywm" {
+				return 999, nil
+			}
+			return 456, nil
+		}
+		f.postStateHook = func(int) (State, error) {
+			if f.launchedPID == 999 {
+				return State{}, errors.New("no socket yet")
+			}
+			return fresh, nil
+		}
+		rc := runRestart(opts, f.deps())
+		if rc != 0 {
+			t.Fatalf("rc = %d out=%q logs=%v", rc, f.out.String(), f.logs)
+		}
+		if len(f.launchCalls) != 2 {
+			t.Fatalf("launch calls = %+v", f.launchCalls)
+		}
+		if f.alive[999] {
+			t.Error("stuck candidate 999 should have been killed")
+		}
+		wantSignals := []restartSignal{{123, syscall.SIGTERM}, {999, syscall.SIGTERM}}
+		if len(f.signals) < len(wantSignals) {
+			t.Fatalf("signals = %+v", f.signals)
+		}
+		for i, w := range wantSignals {
+			if f.signals[i] != w {
+				t.Errorf("signal[%d] = %+v, want %+v (all: %+v)", i, f.signals[i], w, f.signals)
+			}
+		}
+		if !hasCmdPrefix(cmdStrings(f.commands), "restore-window 77 workspace 1 tiled fullscreen off") {
+			t.Errorf("commands = %v", cmdStrings(f.commands))
+		}
+	})
+
+	t.Run("all stuck candidates are killed and error reported", func(t *testing.T) {
+		opts := restartTestOpts(t)
+		old, _ := simpleOldNewState()
+		f := newFakeRestart(old)
+		f.binaries = []string{"/stuck1/qwertywm", "/stuck2/qwertywm"}
+		f.launchHook = func(bin, cfg, log string) (int, error) {
+			if bin == "/stuck1/qwertywm" {
+				return 999, nil
+			}
+			return 998, nil
+		}
+		f.postStateHook = func(int) (State, error) { return State{}, errors.New("no socket") }
+		rc := runRestart(opts, f.deps())
+		if rc != 1 {
+			t.Fatalf("rc = %d, want 1", rc)
+		}
+		if len(f.launchCalls) != 2 {
+			t.Errorf("launch calls = %+v", f.launchCalls)
+		}
+		if f.alive[999] || f.alive[998] {
+			t.Errorf("candidates left alive: alive=%v", f.alive)
+		}
+		if len(f.commands) != 0 {
+			t.Errorf("commands = %v, want none", f.commands)
+		}
+		if !strings.Contains(f.out.String(), "restart failed") || len(f.notifies) != 1 {
+			t.Errorf("out=%q notifies=%v", f.out.String(), f.notifies)
+		}
+	})
+
+	t.Run("all launch fails", func(t *testing.T) {
 		opts := restartTestOpts(t)
 		old, _ := simpleOldNewState()
 		f := newFakeRestart(old)
@@ -546,6 +740,32 @@ func TestRunRestartGuardsAndLocks(t *testing.T) {
 		}
 		if !strings.Contains(f.out.String(), "restart skipped") {
 			t.Errorf("out = %q", f.out.String())
+		}
+		if len(f.notifies) != 1 || f.errOut.Len() == 0 {
+			t.Errorf("busy lock should log/notify: notifies=%v err=%q", f.notifies, f.errOut.String())
+		}
+	})
+
+	t.Run("no valid binaries does not kill old", func(t *testing.T) {
+		opts := restartTestOpts(t)
+		old, _ := simpleOldNewState()
+		f := newFakeRestart(old)
+		f.binaries = []string{} // non-nil empty => no candidate
+		rc := runRestart(opts, f.deps())
+		if rc != 1 {
+			t.Fatalf("rc = %d, want 1", rc)
+		}
+		if len(f.signals) != 0 || len(f.launchCalls) != 0 {
+			t.Errorf("old WM touched despite no binaries: signals=%v launch=%v", f.signals, f.launchCalls)
+		}
+		if !f.alive[123] {
+			t.Error("old WM should still be alive")
+		}
+		if !strings.Contains(f.out.String(), "binario qwertywm válido") {
+			t.Errorf("out = %q", f.out.String())
+		}
+		if _, err := os.Stat(opts.SnapshotPath); !os.IsNotExist(err) {
+			t.Errorf("snapshot temp file not removed: %v", err)
 		}
 	})
 
@@ -662,12 +882,19 @@ func TestRunRestartCommandFailureReportsPartial(t *testing.T) {
 func TestResolveQwertywmBinariesAndArgv(t *testing.T) {
 	oldExe := "/old/qwertywm"
 	env := map[string]string{"QWERTYWM_BIN": "/custom/qwertywm"}
+	valid := map[string]bool{
+		"/custom/qwertywm":        true,
+		"/usr/bin/qwertywm":       true,
+		oldExe:                    true,
+		"/usr/local/bin/qwertywm": true,
+	}
 	got := resolveQwertywmBinaries(oldExe,
 		func(k string) string { return env[k] },
 		func(name string) (string, error) { return "/usr/bin/qwertywm", nil },
-		func(p string) bool { return p == oldExe },
+		func(p string) bool { return valid[p] },
 	)
-	want := []string{"/custom/qwertywm", "/usr/bin/qwertywm", oldExe}
+	// env override, PATH lookup, current WM exe, then /usr/local fallback.
+	want := []string{"/custom/qwertywm", "/usr/bin/qwertywm", oldExe, "/usr/local/bin/qwertywm"}
 	if len(got) != len(want) {
 		t.Fatalf("candidates = %v, want %v", got, want)
 	}
@@ -677,20 +904,41 @@ func TestResolveQwertywmBinariesAndArgv(t *testing.T) {
 		}
 	}
 
-	// Dedup and include /usr/local/bin/qwertywm when executable.
+	// Invalid QWERTYWM_BIN (not executable) is discarded, and PATH comes
+	// before the hardcoded /usr/local fallback and old exe.
 	got = resolveQwertywmBinaries(oldExe,
-		func(k string) string { return "/usr/bin/qwertywm" },
+		func(k string) string { return "/not/exec/qwertywm" },
 		func(name string) (string, error) { return "/usr/bin/qwertywm", nil },
-		func(p string) bool { return true },
+		func(p string) bool { return p == "/usr/bin/qwertywm" || p == oldExe },
 	)
-	want = []string{"/usr/bin/qwertywm", "/usr/local/bin/qwertywm", oldExe}
+	want = []string{"/usr/bin/qwertywm", oldExe}
 	if len(got) != len(want) {
-		t.Fatalf("dedup candidates = %v, want %v", got, want)
+		t.Fatalf("filtered candidates = %v, want %v", got, want)
 	}
 	for i := range want {
 		if got[i] != want[i] {
-			t.Errorf("dedup candidates = %v, want %v", got, want)
+			t.Errorf("filtered candidates = %v, want %v", got, want)
 		}
+	}
+
+	// Deleted/nonexistent old exe and missing PATH fall back to /usr/local.
+	got = resolveQwertywmBinaries("/old/qwertywm (deleted)",
+		func(k string) string { return "" },
+		func(name string) (string, error) { return "", errors.New("not found") },
+		func(p string) bool { return p == "/usr/local/bin/qwertywm" },
+	)
+	if len(got) != 1 || got[0] != "/usr/local/bin/qwertywm" {
+		t.Errorf("fallback candidates = %v, want [/usr/local/bin/qwertywm]", got)
+	}
+
+	// Dedup equal candidates.
+	got = resolveQwertywmBinaries(oldExe,
+		func(k string) string { return oldExe },
+		func(name string) (string, error) { return oldExe, nil },
+		func(p string) bool { return p == oldExe },
+	)
+	if len(got) != 1 || got[0] != oldExe {
+		t.Errorf("dedup candidates = %v, want [%s]", got, oldExe)
 	}
 
 	argv := restartQwertywmArgv("/usr/local/bin/qwertywm", "/home/u/.config/qwertywm/config")

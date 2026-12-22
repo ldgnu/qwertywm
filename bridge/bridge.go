@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 
 	"qwertywm/core"
 	"qwertywm/protocols/river"
@@ -122,6 +123,12 @@ type Bridge struct {
 	// ConfigPath is the path to the config file sourced on startup and
 	// watched for hot-reload. If empty, reload-config is a no-op.
 	ConfigPath string
+
+	// reloadMu guards reloadPending, the number of asynchronous
+	// reload-config shells currently running. The config-ready marker is
+	// written only once all of them finish.
+	reloadMu      sync.Mutex
+	reloadPending int
 }
 
 // windowState is the bridge's per-window protocol bookkeeping: the proxies

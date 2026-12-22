@@ -5,6 +5,7 @@ import (
 	"os/exec"
 
 	"qwertywm/core"
+	"qwertywm/ipc"
 	"qwertywm/protocols/river"
 )
 
@@ -182,6 +183,14 @@ func (b *Bridge) drainSideEffects() {
 // spawn runs a shell command as a detached child. The child inherits
 // weir's environment (including WAYLAND_DISPLAY) but not its stdio.
 func (b *Bridge) spawn(line string) error {
+	return b.spawnWithDone(line, nil)
+}
+
+// spawnWithDone is spawn with an optional completion callback invoked from a
+// goroutine after the child exits (or synchronously with an error if the
+// child could not start). It returns start errors so callers can restore
+// state, and never blocks the bridge loop waiting for the child.
+func (b *Bridge) spawnWithDone(line string, done func(error)) error {
 	cmd := exec.Command("/bin/sh", "-c", line)
 	cmd.Stdin = nil
 	cmd.Stdout = nil
@@ -191,7 +200,49 @@ func (b *Bridge) spawn(line string) error {
 		return err
 	}
 	b.log.Debug("spawned", "command", line, "pid", cmd.Process.Pid)
-	// Reap the child when it exits so it does not become a zombie.
-	go cmd.Wait()
+	// Reap the child when it exits so it does not become a zombie, and
+	// notify the callback asynchronously.
+	go func() {
+		err := cmd.Wait()
+		if done != nil {
+			done(err)
+		}
+	}()
+	return nil
+}
+
+// spawnReloadConfig sources the config asynchronously and writes the
+// config-ready marker once every in-flight reload has finished. The exit
+// status of the shell is tolerated (logged) so a broken config line does not
+// leave restart waiting forever. It returns an error (and still writes the
+// marker) if the shell could not be started at all.
+func (b *Bridge) spawnReloadConfig(line string) error {
+	b.reloadMu.Lock()
+	b.reloadPending++
+	b.reloadMu.Unlock()
+	finish := func(err error) {
+		if err != nil {
+			b.log.Warn("reload-config failed", "command", line, "err", err)
+		}
+		b.reloadMu.Lock()
+		if b.reloadPending > 0 {
+			b.reloadPending--
+		}
+		pending := b.reloadPending
+		b.reloadMu.Unlock()
+		if pending != 0 {
+			return
+		}
+		path := ipc.ConfigReadyPath()
+		if werr := ipc.WriteConfigReadyMarker(path); werr != nil {
+			b.log.Warn("config ready marker failed", "path", path, "err", werr)
+			return
+		}
+		b.log.Debug("config ready marker written", "path", path)
+	}
+	if err := b.spawnWithDone(line, finish); err != nil {
+		finish(err)
+		return err
+	}
 	return nil
 }
