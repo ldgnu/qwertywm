@@ -2,6 +2,8 @@
 # theme-apply — aplica un tema. Dry-run por defecto; --go escribe.
 #
 #   theme-apply [--dry-run|--go] [--force] [--no-wallpaper] [--restart-foot]
+#               [--no-kitty] [--no-opencode] [--no-zen] [--no-rolight]
+#               [--no-bash] [--no-waybar-config] [--no-kb] [--no-web]
 #               [--simulate-reload-fail] <tema>
 #
 # Sin --go: NO escribe ~/.config, no crea backups, no crea $STATE.
@@ -17,7 +19,7 @@ if [ -z "${THEMES_DIR:-}" ]; then
   exit 1
 fi
 
-DRY=1; NO_WP=0; NO_KB=0; NO_KITTY=0; NO_OPENCODE=0; NO_ZEN=0; NO_ROLIGHT=0; NO_BASH=0; NO_WBCFG=0; RESTART_FOOT=0; FORCE=0
+DRY=1; NO_WP=0; NO_KB=0; NO_KITTY=0; NO_OPENCODE=0; NO_ZEN=0; NO_ROLIGHT=0; NO_BASH=0; NO_WBCFG=0; NO_WEB=0; RESTART_FOOT=0; FORCE=0
 args=()
 for a in "$@"; do
   case "$a" in
@@ -31,6 +33,7 @@ for a in "$@"; do
     --no-zen) NO_ZEN=1 ;;
     --no-rolight) NO_ROLIGHT=1 ;;
     --no-bash) NO_BASH=1 ;;
+    --no-web) NO_WEB=1 ;;
     --no-waybar-config) NO_WBCFG=1 ;;
     --restart-foot) RESTART_FOOT=1 ;;
     --simulate-reload-fail) THEME_SIMULATE_FAIL=1; export THEME_SIMULATE_FAIL ;;
@@ -291,6 +294,21 @@ PYOC
   plan "$CFG/opencode/cli.json" "$_cli" "$(stat -c %a "$CFG/opencode/cli.json" 2>/dev/null || echo 644)"
 fi
 
+WEB_DIR="$CFG/qwerty-themes/web"
+if [ "$NO_WEB" -eq 1 ]; then
+  plan_text "$WEB_DIR/current.json" "skip (--no-web)" ""
+else
+  for _t in $THEME_LIST; do
+    _src="$SCRATCH/dr-$_t.json"
+    if ! python3 "$THEMES_DIR/tools/gen-darkreader.py" "$(theme_palette "$_t")" > "$_src"; then
+      echo "web: falló gen-darkreader.py para $_t" >&2
+      exit 3
+    fi
+    plan "$WEB_DIR/darkreader-$_t.json" "$_src" 644
+  done
+  plan "$WEB_DIR/current.json" "$SCRATCH/dr-$TEMA.json" 644
+fi
+
 if [ "$NO_BASH" -eq 1 ]; then
   plan_text "$CFG/bash/prompt.sh" "skip (--no-bash)" ""
 else
@@ -327,6 +345,11 @@ if [ "$DRY" -eq 1 ]; then
     echo "kitty: skipped (--no-kitty)"
   else
     echo "kitty: set-colors --all --configured $CFG/kitty/themes/current.conf (si hay kitty viva)"
+  fi
+  if [ "$NO_WEB" -eq 1 ]; then
+    echo "web: skipped (--no-web)"
+  else
+    echo "web: darkreader $TEMA -> ${WEB_DIR/#$HOME/"~"}/current.json (dry-run, no escribe)"
   fi
 fi
 
@@ -400,6 +423,12 @@ BK_RELS=(
   "@cfg/opencode/themes/bw.json" "@cfg/opencode/themes/blade-1982.json"
   "@cfg/opencode/themes/blade-2049.json" "@cfg/opencode/themes/blade-joi.json"
   "@cfg/opencode/themes/matrix.json"
+  "@cfg/qwerty-themes/web/darkreader-bw.json"
+  "@cfg/qwerty-themes/web/darkreader-blade-1982.json"
+  "@cfg/qwerty-themes/web/darkreader-blade-2049.json"
+  "@cfg/qwerty-themes/web/darkreader-blade-joi.json"
+  "@cfg/qwerty-themes/web/darkreader-matrix.json"
+  "@cfg/qwerty-themes/web/current.json"
 )
 if [ -n "$ZEN_DIR" ]; then
   BK_RELS+=("@cfg/${ZEN_DIR#"$CFG"/}/userChrome.css" "@cfg/${ZEN_DIR#"$CFG"/}/userContent.css")
@@ -459,6 +488,14 @@ elif [ -n "$ZEN_DIR" ]; then
   echo "zen: userChrome/userContent escritos; requiere reiniciar Zen (no recarga CSS en caliente)"
 else
   ZEN_STATUS=skipped; echo "zen: skipped (sin perfil con chrome/userChrome.css)"
+fi
+
+WEB_STATUS=off
+if [ "$NO_WEB" -eq 1 ]; then
+  echo "web: skipped (--no-web)"
+else
+  WEB_STATUS=applied
+  echo "web: darkreader $TEMA escrito en ${WEB_DIR/#$HOME/"~"} (importar en Dark Reader si cambió el tema)"
 fi
 
 if [ "$NO_OPENCODE" -eq 1 ]; then
@@ -537,10 +574,10 @@ else
 fi
 mkdir -p "$STATE"
 echo "$TEMA" > "$STATE/current"
-python3 - "$STATE/last-apply.json" "$TEMA" "$POOL" "$BK" "$SCRATCH/shas.tsv" "$REPO_ROOT" "$KB_STATUS" "$KITTY_STATUS" "$ZEN_STATUS" "$ROLIGHT_STATUS" "$WP_STATUS" <<'PY'
+python3 - "$STATE/last-apply.json" "$TEMA" "$POOL" "$BK" "$SCRATCH/shas.tsv" "$REPO_ROOT" "$KB_STATUS" "$KITTY_STATUS" "$ZEN_STATUS" "$ROLIGHT_STATUS" "$WP_STATUS" "$WEB_STATUS" <<'PY'
 import json, subprocess, sys, time
 from pathlib import Path
-out, tema, pool, bk, shas, repo, kb, kitty, zen, rolight, wp = sys.argv[1:12]
+out, tema, pool, bk, shas, repo, kb, kitty, zen, rolight, wp, web = sys.argv[1:13]
 files = {}
 for line in Path(shas).read_text().splitlines():
     if "\t" in line:
@@ -551,7 +588,7 @@ rev = subprocess.run(["git", "-C", repo, "rev-parse", "--short", "HEAD"],
 Path(out).write_text(json.dumps({
     "tema": tema, "pool": pool,
     "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    "backup": bk, "repo_rev": rev, "kb": kb, "kitty": kitty, "zen": zen, "rolight": rolight, "wallpaper": wp, "files": files,
+    "backup": bk, "repo_rev": rev, "kb": kb, "kitty": kitty, "zen": zen, "rolight": rolight, "wallpaper": wp, "web": web, "files": files,
 }, indent=2) + "\n")
 PY
 trap - ERR
@@ -559,3 +596,8 @@ trap - ERR
 "$BINDIR/theme-borders" --go "$TEMA" >/dev/null 2>&1 || true
 
 echo "aplicado: $TEMA (backup: ${BK/#$HOME/~})"
+if [ "$NO_WEB" -eq 1 ]; then
+  echo "web: skipped (--no-web)"
+else
+  echo "web: darkreader $TEMA -> ${WEB_DIR/#$HOME/"~"}/current.json"
+fi
