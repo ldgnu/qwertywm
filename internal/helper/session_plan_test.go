@@ -94,6 +94,54 @@ func TestPlanRestoreWorkspacesOutputsFocusAndLaunches(t *testing.T) {
 	}
 }
 
+func TestPlanRestoreScratchpadWindow(t *testing.T) {
+	session := planTestSession()
+	session.Windows = append(session.Windows, SessionWindow{
+		Order: 3, AppID: "mpv", Title: "music", Workspace: "scratchpad:music",
+		Output: "HDMI-A-1", Floating: true, Scratchpad: "music", LaunchID: -1,
+	})
+	current := planTestCurrent()
+	current.Windows = []Window{
+		{ID: 10, AppID: "zen", Title: "Inbox", Workspace: "2"},
+		{ID: 11, AppID: "zen", Title: "Docs", Workspace: "2"},
+		{ID: 20, AppID: "mpv", Title: "music", Workspace: "scratchpad:music",
+			Floating: true, Scratchpad: "music"},
+	}
+	plan := PlanRestore(session, current, RestoreEnv{Deny: DefaultDeny})
+	if !containsCmd(plan.ExistingCmds, "restore-window 20 scratchpad music fullscreen off") {
+		t.Errorf("missing scratchpad restore command: %v", plan.ExistingCmds)
+	}
+	for _, c := range plan.ExistingCmds {
+		if len(c) > 2 && c[2] == "workspace" && strings.HasPrefix(c[3], "scratchpad:") {
+			t.Errorf("scratchpad window restored with hidden workspace arg: %v", c)
+		}
+	}
+}
+
+func TestRestoreWindowArgsScratchpad(t *testing.T) {
+	args := restoreWindowArgs(7, SessionWindow{
+		AppID: "mpv", Workspace: "scratchpad:music", Floating: true,
+		Scratchpad: "music", Fullscreen: true,
+	})
+	if got := strings.Join(args, " "); got != "restore-window 7 scratchpad music fullscreen off" {
+		t.Errorf("args = %q", got)
+	}
+	// SanitizeSession keeps valid scratchpad names and drops invalid ones.
+	s, issues := SanitizeSession(Session{
+		Version: SessionVersion,
+		Windows: []SessionWindow{
+			{AppID: "mpv", Scratchpad: "music", LaunchID: -1},
+			{AppID: "mpv", Scratchpad: "bad name", LaunchID: -1},
+		},
+	})
+	if len(issues) != 0 {
+		t.Errorf("issues = %v", issues)
+	}
+	if s.Windows[0].Scratchpad != "music" || s.Windows[1].Scratchpad != "" {
+		t.Errorf("sanitized scratchpads = %q / %q", s.Windows[0].Scratchpad, s.Windows[1].Scratchpad)
+	}
+}
+
 func TestPlanRestoreExistingWindowNoDuplicate(t *testing.T) {
 	session := planTestSession()
 	current := planTestCurrent()

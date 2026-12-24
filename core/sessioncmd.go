@@ -119,7 +119,7 @@ func cmdRestoreWorkspace(m *Model, args []string) (string, error) {
 	return "", nil
 }
 
-const restoreWindowUsage = "usage: restore-window <window-id> [workspace <ws>] [floating <x> <y> <w> <h> | tiled] [fullscreen on|off] [focus]"
+const restoreWindowUsage = "usage: restore-window <window-id> [workspace <ws>] [floating <x> <y> <w> <h> | tiled] [fullscreen on|off] [scratchpad <name>] [focus]"
 
 type restoreWindowOpts struct {
 	hasWorkspace bool
@@ -129,6 +129,7 @@ type restoreWindowOpts struct {
 	rect         Rect
 	hasFullscr   bool
 	fullscreen   bool
+	scratchpad   string
 	focus        bool
 }
 
@@ -195,6 +196,15 @@ func cmdRestoreWindow(m *Model, args []string) (string, error) {
 			i++
 		case "focus":
 			opts.focus = true
+		case "scratchpad":
+			if i+1 >= len(args) || args[i+1] == "" {
+				return "", cmdErrf("usage: ... scratchpad <name>")
+			}
+			if err := validateScratchpadName(args[i+1]); err != nil {
+				return "", err
+			}
+			opts.scratchpad = args[i+1]
+			i++
 		default:
 			return "", cmdErrf("unknown restore-window argument %q\n%s", args[i], restoreWindowUsage)
 		}
@@ -232,7 +242,11 @@ func cmdRestoreWindow(m *Model, args []string) (string, error) {
 		w.pendingFloatCenter = false
 		m.markChanged()
 	}
-	// 3. Fullscreen, respecting an existing FullscreenOn.
+	// 3. Scratchpad assignment (parks the window on its hidden workspace).
+	if opts.scratchpad != "" {
+		m.assignScratchpad(w, opts.scratchpad)
+	}
+	// 4. Fullscreen, respecting an existing FullscreenOn.
 	if opts.hasFullscr {
 		if opts.fullscreen {
 			if w.FullscreenOn == 0 {
@@ -242,7 +256,7 @@ func cmdRestoreWindow(m *Model, args []string) (string, error) {
 			m.WindowExitFullscreenRequested(w.ID)
 		}
 	}
-	// 4. Focus last so intermediate moves do not flicker focus.
+	// 5. Focus last so intermediate moves do not flicker focus.
 	if opts.focus {
 		m.focusWindow(w)
 	}

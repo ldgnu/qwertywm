@@ -48,6 +48,13 @@ func sortedSessionWindows(s Session) []SessionWindow {
 
 func restoreWindowArgs(id uint64, w SessionWindow) []string {
 	args := []string{"restore-window", strconv.FormatUint(id, 10)}
+	if w.Scratchpad != "" {
+		// Scratchpad windows live parked on a private hidden workspace that
+		// is not part of the saved workspace list: assigning the scratchpad
+		// is what puts them back where they belong.
+		args = append(args, "scratchpad", w.Scratchpad, "fullscreen", "off")
+		return args
+	}
 	if w.Workspace != "" {
 		args = append(args, "workspace", w.Workspace)
 	}

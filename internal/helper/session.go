@@ -90,6 +90,8 @@ type SessionWindow struct {
 	Fullscreen bool   `json:"fullscreen,omitempty"`
 	Rect       *Rect  `json:"rect,omitempty"`
 	Focused    bool   `json:"focused,omitempty"`
+	// Scratchpad is the name of the scratchpad the window belongs to.
+	Scratchpad string `json:"scratchpad,omitempty"`
 	LaunchID   int    `json:"launch_id"`
 	PID        int    `json:"pid,omitempty"`
 	Identifier string `json:"identifier,omitempty"`
@@ -346,6 +348,7 @@ func BuildSession(st State, proc ProcReader, opts SessionOptions) Session {
 			Floating:   w.Floating,
 			Fullscreen: w.Fullscreen,
 			Focused:    w.Focused,
+			Scratchpad: w.Scratchpad,
 			LaunchID:   -1,
 			PID:        w.PID,
 			Identifier: truncateStr(w.Identifier, MaxSessionIdentLen),
@@ -472,6 +475,24 @@ func validArgv(argv []string) bool {
 func validPlainString(s string, max int) bool {
 	if len(s) > max || strings.IndexByte(s, 0) >= 0 {
 		return false
+	}
+	return true
+}
+
+// validScratchpadName mirrors core.validateScratchpadName: a scratchpad name
+// has no spaces or ':' (it is used as a hidden workspace suffix) and is at
+// most 64 bytes.
+func validScratchpadName(s string) bool {
+	if s == "" || len(s) > 64 || !validPlainString(s, 64) {
+		return false
+	}
+	if strings.ContainsAny(s, ": 	\n\r") {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 {
+			return false
+		}
 	}
 	return true
 }
@@ -715,6 +736,9 @@ func SanitizeSession(s Session) (Session, []string) {
 		w.Workspace = truncateStr(w.Workspace, MaxSessionWsLen)
 		w.Output = truncateStr(w.Output, MaxSessionOutputLen)
 		w.Identifier = truncateStr(w.Identifier, MaxSessionIdentLen)
+		if w.Scratchpad != "" && !validScratchpadName(w.Scratchpad) {
+			w.Scratchpad = ""
+		}
 		out.Windows = append(out.Windows, w)
 	}
 	return out, issues
