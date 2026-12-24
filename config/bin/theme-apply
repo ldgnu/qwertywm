@@ -4,6 +4,7 @@
 #   theme-apply [--dry-run|--go] [--force] [--no-wallpaper] [--restart-foot]
 #               [--no-kitty] [--no-opencode] [--no-zen] [--no-rolight]
 #               [--no-gtk] [--no-bash] [--no-waybar-config] [--no-kb] [--no-web]
+#               [--no-mpv] [--no-bat] [--no-wofi] [--no-tmux] [--no-obsidian]
 #               [--simulate-reload-fail] <tema>
 #
 # Sin --go: NO escribe ~/.config, no crea backups, no crea $STATE.
@@ -19,7 +20,7 @@ if [ -z "${THEMES_DIR:-}" ]; then
   exit 1
 fi
 
-DRY=1; NO_WP=0; NO_KB=0; NO_KITTY=0; NO_OPENCODE=0; NO_ZEN=0; NO_ROLIGHT=0; NO_GTK=0; NO_BASH=0; NO_WBCFG=0; NO_WEB=0; RESTART_FOOT=0; FORCE=0
+DRY=1; NO_WP=0; NO_KB=0; NO_KITTY=0; NO_OPENCODE=0; NO_ZEN=0; NO_ROLIGHT=0; NO_GTK=0; NO_BASH=0; NO_WBCFG=0; NO_WEB=0; NO_MPV=0; NO_BAT=0; NO_WOFI=0; NO_TMUX=0; NO_OBSIDIAN=0; RESTART_FOOT=0; FORCE=0
 args=()
 for a in "$@"; do
   case "$a" in
@@ -35,6 +36,11 @@ for a in "$@"; do
     --no-gtk) NO_GTK=1 ;;
     --no-bash) NO_BASH=1 ;;
     --no-web) NO_WEB=1 ;;
+    --no-mpv) NO_MPV=1 ;;
+    --no-bat) NO_BAT=1 ;;
+    --no-wofi) NO_WOFI=1 ;;
+    --no-tmux) NO_TMUX=1 ;;
+    --no-obsidian) NO_OBSIDIAN=1 ;;
     --no-waybar-config) NO_WBCFG=1 ;;
     --restart-foot) RESTART_FOOT=1 ;;
     --simulate-reload-fail) THEME_SIMULATE_FAIL=1; export THEME_SIMULATE_FAIL ;;
@@ -72,6 +78,7 @@ ZEN_DIR=""
 for _d in "$CFG"/zen/*/chrome; do
   if [ -f "$_d/userChrome.css" ]; then ZEN_DIR="$_d"; break; fi
 done
+OBSIDIAN_DIR="$HOME/Documentos/vault/.obsidian"
 
 P="$(theme_palette "$TEMA")"
 POOL="$(theme_pool "$TEMA")"
@@ -334,6 +341,117 @@ else
   plan "$CFG/gtk-4.0/gtk.css" "$SCRATCH/gtk-4.0.css" 644
 fi
 
+# --- mpv / bat / wofi / tmux / Obsidian -----------------------------------
+if [ "$NO_MPV" -eq 1 ]; then
+  plan_text "$CFG/mpv/qwerty-theme.conf" "skip (--no-mpv)" ""
+  plan_text "$CFG/mpv/mpv.conf" "skip (--no-mpv)" ""
+else
+  R mpv-theme.conf.tpl "$SCRATCH/mpv-theme.conf"
+  plan "$CFG/mpv/qwerty-theme.conf" "$SCRATCH/mpv-theme.conf" 644
+  python3 - "$CFG/mpv/mpv.conf" "$SCRATCH/mpv.conf" <<'PYMPV'
+import sys
+from pathlib import Path
+src, dst = Path(sys.argv[1]), Path(sys.argv[2])
+want = "include=~/.config/mpv/qwerty-theme.conf"
+lines = src.read_text(encoding="utf-8").splitlines() if src.is_file() else []
+keep = []
+for line in lines:
+    st = line.strip()
+    if st.startswith("include") and "qwerty-theme.conf" in st:
+        continue
+    keep.append(line)
+if want not in [l.strip() for l in keep]:
+    keep.append(want)
+dst.write_text("\n".join(keep) + "\n", encoding="utf-8")
+PYMPV
+  plan "$CFG/mpv/mpv.conf" "$SCRATCH/mpv.conf" "$(stat -c %a "$CFG/mpv/mpv.conf" 2>/dev/null || echo 644)"
+fi
+
+if [ "$NO_BAT" -eq 1 ]; then
+  plan_text "$CFG/bat/themes/qwerty.tmTheme" "skip (--no-bat)" ""
+  plan_text "$CFG/bat/config" "skip (--no-bat)" ""
+else
+  R bat-theme.tmTheme.tpl "$SCRATCH/qwerty.tmTheme"
+  plan "$CFG/bat/themes/qwerty.tmTheme" "$SCRATCH/qwerty.tmTheme" 644
+  R bat-config.tpl "$SCRATCH/bat-config.new"
+  python3 - "$CFG/bat/config" "$SCRATCH/bat-config.new" "$SCRATCH/bat-config" <<'PYBAT'
+import sys
+from pathlib import Path
+src, tpl, dst = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
+want = tpl.read_text(encoding="utf-8").strip()
+lines = src.read_text(encoding="utf-8").splitlines() if src.is_file() else []
+keep = [l for l in lines if not l.strip().startswith("--theme=")]
+if want not in [l.strip() for l in keep]:
+    keep.append(want)
+dst.write_text("\n".join(keep) + "\n", encoding="utf-8")
+PYBAT
+  plan "$CFG/bat/config" "$SCRATCH/bat-config" "$(stat -c %a "$CFG/bat/config" 2>/dev/null || echo 644)"
+fi
+
+if [ "$NO_WOFI" -eq 1 ]; then
+  plan_text "$CFG/wofi/style.css" "skip (--no-wofi)" ""
+else
+  R wofi-style.css.tpl "$SCRATCH/wofi-style.css"
+  plan "$CFG/wofi/style.css" "$SCRATCH/wofi-style.css" 644
+fi
+
+if [ "$NO_TMUX" -eq 1 ]; then
+  plan_text "$CFG/tmux/qwerty-theme.conf" "skip (--no-tmux)" ""
+  plan_text "$CFG/tmux/tmux.conf" "skip (--no-tmux)" ""
+else
+  R tmux-theme.conf.tpl "$SCRATCH/tmux-theme.conf"
+  plan "$CFG/tmux/qwerty-theme.conf" "$SCRATCH/tmux-theme.conf" 644
+  R tmux.conf.tpl "$SCRATCH/tmux.conf.new"
+  python3 - "$CFG/tmux/tmux.conf" "$SCRATCH/tmux.conf.new" "$SCRATCH/tmux.conf" <<'PYTMUX'
+import re, sys
+from pathlib import Path
+src, tpl, dst = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
+want = tpl.read_text(encoding="utf-8").strip()
+lines = src.read_text(encoding="utf-8").splitlines() if src.is_file() else []
+keep = []
+for line in lines:
+    if re.match(r"^\s*source-file\s+.*qwerty-theme\.conf\s*$", line):
+        continue
+    keep.append(line)
+if want not in [l.strip() for l in keep]:
+    keep.append(want)
+dst.write_text("\n".join(keep) + "\n", encoding="utf-8")
+PYTMUX
+  plan "$CFG/tmux/tmux.conf" "$SCRATCH/tmux.conf" "$(stat -c %a "$CFG/tmux/tmux.conf" 2>/dev/null || echo 644)"
+fi
+
+if [ "$NO_OBSIDIAN" -eq 1 ]; then
+  plan_text "$OBSIDIAN_DIR/snippets/qwerty-theme.css" "skip (--no-obsidian)" ""
+  plan_text "$OBSIDIAN_DIR/appearance.json" "skip (--no-obsidian)" ""
+elif [ -d "$OBSIDIAN_DIR" ]; then
+  R obsidian-snippet.css.tpl "$SCRATCH/qwerty-theme.css"
+  plan "$OBSIDIAN_DIR/snippets/qwerty-theme.css" "$SCRATCH/qwerty-theme.css" 644
+  python3 - "$OBSIDIAN_DIR/appearance.json" "$SCRATCH/appearance.json" <<'PYOBS'
+import json, sys
+from pathlib import Path
+src, dst = Path(sys.argv[1]), Path(sys.argv[2])
+if src.is_file():
+    try:
+        data = json.loads(src.read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise SystemExit(f"obsidian: appearance.json inválido: {exc}")
+    if not isinstance(data, dict):
+        raise SystemExit("obsidian: appearance.json no es objeto")
+else:
+    data = {}
+snips = data.get("enabledCssSnippets")
+if not isinstance(snips, list):
+    snips = []
+snips = [s for s in snips if s != "qwerty-theme"]
+snips.append("qwerty-theme")
+data["enabledCssSnippets"] = snips
+dst.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+PYOBS
+  plan "$OBSIDIAN_DIR/appearance.json" "$SCRATCH/appearance.json" "$(stat -c %a "$OBSIDIAN_DIR/appearance.json" 2>/dev/null || echo 644)"
+else
+  plan_text "$OBSIDIAN_DIR/snippets/qwerty-theme.css" "skip (sin vault)" ""
+fi
+
 if [ "$NO_ZEN" -eq 1 ]; then
   plan_text "zen/userChrome.css" "skip (--no-zen)" ""
 elif [ -n "$ZEN_DIR" ]; then
@@ -431,6 +549,10 @@ BK_RELS=(
   "@cfg/kitty/scanlines.png" "@cfg/kitty/font.conf"
   "@cfg/rolight/theme.css" "@cfg/bash/prompt.sh" "@cfg/waybar/colors.json"
   "@cfg/gtk-3.0/gtk.css" "@cfg/gtk-4.0/gtk.css"
+  "@cfg/mpv/mpv.conf" "@cfg/mpv/qwerty-theme.conf"
+  "@cfg/bat/config" "@cfg/bat/themes/qwerty.tmTheme"
+  "@cfg/wofi/style.css"
+  "@cfg/tmux/tmux.conf" "@cfg/tmux/qwerty-theme.conf"
   "@cfg/opencode/cli.json"
   "@cfg/opencode/themes/bw.json" "@cfg/opencode/themes/blade-1982.json"
   "@cfg/opencode/themes/blade-2049.json" "@cfg/opencode/themes/blade-joi.json"
@@ -444,6 +566,9 @@ BK_RELS=(
 )
 if [ -n "$ZEN_DIR" ]; then
   BK_RELS+=("@cfg/${ZEN_DIR#"$CFG"/}/userChrome.css" "@cfg/${ZEN_DIR#"$CFG"/}/userContent.css")
+fi
+if [ -d "$OBSIDIAN_DIR" ]; then
+  BK_RELS+=("@home/${OBSIDIAN_DIR#"$HOME"/}/appearance.json" "@home/${OBSIDIAN_DIR#"$HOME"/}/snippets/qwerty-theme.css")
 fi
 BK="$(backup_create "$(cat "$STATE/current" 2>/dev/null || echo none)" "$TEMA" "${BK_RELS[@]}")" || exit 3
 
@@ -461,6 +586,7 @@ for f in "${files[@]}"; do
   case "$dest" in
     "$CFG"/*) rel="@cfg/${dest#"$CFG"/}" ;;
     "$STATE"/*) rel="@state/${dest#"$STATE"/}" ;;
+    "$HOME"/*) rel="@home/${dest#"$HOME"/}" ;;
     *) rel="" ;;
   esac
   [ -n "$rel" ] && backup_set_new "$BK" "$rel" "$(sha "$dest")"
@@ -498,6 +624,39 @@ if [ "$NO_GTK" -eq 1 ]; then
 else
   GTK_STATUS=applied
   echo "gtk: gtk-3.0/gtk.css y gtk-4.0/gtk.css escritos; apps GTK abiertas requieren reinicio para tomar el tema"
+fi
+
+if [ "$NO_MPV" -eq 1 ]; then
+  echo "mpv: skipped (--no-mpv)"
+else
+  echo "mpv: qwerty-theme.conf + include en mpv.conf (reiniciar mpv abierto o abrir video nuevo)"
+fi
+if [ "$NO_BAT" -eq 1 ]; then
+  echo "bat: skipped (--no-bat)"
+else
+  echo "bat: qwerty.tmTheme + config (--theme=qwerty)"
+  if command -v bat >/dev/null 2>&1; then
+    if bat cache --build >/dev/null 2>&1; then echo "bat: cache --build OK"; else echo "bat: cache --build skipped (falló)"; fi
+  else
+    echo "bat: cache --build skipped (bat ausente)"
+  fi
+fi
+if [ "$NO_WOFI" -eq 1 ]; then
+  echo "wofi: skipped (--no-wofi)"
+else
+  echo "wofi: style.css escrito (siguiente apertura de wofi)"
+fi
+if [ "$NO_TMUX" -eq 1 ]; then
+  echo "tmux: skipped (--no-tmux)"
+else
+  echo "tmux: qwerty-theme.conf + source en tmux.conf (recargar tmux: source-file ~/.config/tmux/tmux.conf)"
+fi
+if [ "$NO_OBSIDIAN" -eq 1 ]; then
+  echo "obsidian: skipped (--no-obsidian)"
+elif [ -d "$OBSIDIAN_DIR" ]; then
+  echo "obsidian: snippet qwerty-theme habilitado en appearance.json (recargar snippet si no lo toma)"
+else
+  echo "obsidian: skipped (sin vault)"
 fi
 
 ZEN_STATUS=off

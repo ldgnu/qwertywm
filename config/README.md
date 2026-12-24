@@ -55,10 +55,15 @@ suma ambos archivos al backup/rollback y a `last-apply.json`. `--no-gtk` los
 saltea. Las apps GTK ya abiertas necesitan reiniciarse para tomar el CSS
 nuevo. El tint de iconos de Rolight lo hace `~/.local/share/rolight/local.py`
 (lee el `accent` de `~/.local/share/qwerty-themes/themes/palette/<tema>.conf`)
-y requiere relanzar Rolight tras cambiar de tema. La tipografía de Rolight
+y requiere relanzar Rolight tras cambiar de tema; los iconos se normalizan a
+canvas 32x32 RGBA (contenido 28x28 + 2px padding). La tipografía de Rolight
 (`x_rolight_font`) se aplica a todo el texto/controles del panel con fallback
 `"Share Tech Mono", "DejaVu Sans Mono", monospace` (matrix cae a Share Tech
 Mono sin Terminus) y `.glyph` conserva `JetBrainsMono Nerd Font`.
+`theme-apply` también cubre mpv, bat, wofi, tmux, Obsidian y fzf (flags
+`--no-mpv`, `--no-bat`, `--no-wofi`, `--no-tmux`, `--no-obsidian`); wmenu lee
+la paleta activa en cada apertura. Detalle y tabla de cobertura por app en
+`~/Proyectos/qwerty-themes/themes/README.md`.
 
 ## Arranque de la sesión
 
