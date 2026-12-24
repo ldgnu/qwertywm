@@ -46,6 +46,17 @@ el bloque corre en cada sourceo, los bordes siguen al tema tras un hot-reload,
 `Super+Shift+c` o `Super+Shift+t`/`theme-cycle`; si falla o no hay tema, el
 fallback silencioso (`|| true`) deja seguir la carga de la config.
 
+### GTK e iconos del tema
+
+`theme-apply` (config/bin/theme-apply) también renderiza
+`~/.config/gtk-3.0/gtk.css` y `~/.config/gtk-4.0/gtk.css` con la paleta del
+tema activo (colores, radios `x_gtk_radius`, `-gtk-icon-style: symbolic`) y
+suma ambos archivos al backup/rollback y a `last-apply.json`. `--no-gtk` los
+saltea. Las apps GTK ya abiertas necesitan reiniciarse para tomar el CSS
+nuevo. El tint de iconos de Rolight lo hace `~/.local/share/rolight/local.py`
+(lee el `accent` de `~/.local/share/qwerty-themes/themes/palette/<tema>.conf`)
+y requiere relanzar Rolight tras cambiar de tema.
+
 ## Arranque de la sesión
 
 La sesión se inicia con `config/bin/start-qwertywm`, que prepara el entorno
