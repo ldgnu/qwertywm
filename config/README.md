@@ -55,7 +55,10 @@ suma ambos archivos al backup/rollback y a `last-apply.json`. `--no-gtk` los
 saltea. Las apps GTK ya abiertas necesitan reiniciarse para tomar el CSS
 nuevo. El tint de iconos de Rolight lo hace `~/.local/share/rolight/local.py`
 (lee el `accent` de `~/.local/share/qwerty-themes/themes/palette/<tema>.conf`)
-y requiere relanzar Rolight tras cambiar de tema.
+y requiere relanzar Rolight tras cambiar de tema. La tipografía de Rolight
+(`x_rolight_font`) se aplica a todo el texto/controles del panel con fallback
+`"Share Tech Mono", "DejaVu Sans Mono", monospace` (matrix cae a Share Tech
+Mono sin Terminus) y `.glyph` conserva `JetBrainsMono Nerd Font`.
 
 ## Arranque de la sesión
 
