@@ -120,6 +120,7 @@ func (m *Model) ResetConfigState() {
 	}
 	m.Bindings = make(map[bindingKey]Binding)
 	m.PointerBindings = make(map[pointerBindingKey]PointerBinding)
+	m.resetWindowRules()
 	m.Rules = nil
 	m.KeyboardLayouts = nil
 	m.InputSettings = nil

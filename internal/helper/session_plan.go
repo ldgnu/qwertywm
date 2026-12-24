@@ -67,6 +67,27 @@ func restoreWindowArgs(id uint64, w SessionWindow) []string {
 	} else {
 		args = append(args, "fullscreen", "off")
 	}
+	if w.Sticky {
+		args = append(args, "sticky", "on")
+	}
+	if w.Scratchpad != "" {
+		args = append(args, "scratchpad", w.Scratchpad)
+	}
+	if w.Decoration != "" {
+		args = append(args, "decoration", w.Decoration)
+	}
+	if w.BorderWidth != nil {
+		args = append(args, "border-width", strconv.Itoa(int(*w.BorderWidth)))
+	}
+	if w.BorderColorFocused != nil {
+		args = append(args, "border-color-focused", fmt.Sprintf("0x%08x", *w.BorderColorFocused))
+	}
+	if w.BorderColorUnfocused != nil {
+		args = append(args, "border-color-unfocused", fmt.Sprintf("0x%08x", *w.BorderColorUnfocused))
+	}
+	if w.BorderColorUrgent != nil {
+		args = append(args, "border-color-urgent", fmt.Sprintf("0x%08x", *w.BorderColorUrgent))
+	}
 	return args
 }
 

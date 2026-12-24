@@ -55,6 +55,31 @@ type Window struct {
 	// rules.
 	DecorationOverride string
 
+	// Sticky windows follow workspace switches on the output they are on,
+	// staying visible on whichever workspace that output shows.
+	Sticky bool
+
+	// Scratchpad is the name of the scratchpad a window belongs to, or "".
+	// A scratchpad window is parked on a hidden scratchpad workspace and
+	// toggled with the `scratchpad <name>` command.
+	Scratchpad string
+
+	// Per-window border overrides set by window rules. A Has* flag reports
+	// whether the corresponding override is active (so a zero width or a
+	// transparent color is distinguishable from "not set").
+	HasBorderWidthOverride          bool
+	BorderWidthOverride             int32
+	HasBorderColorFocusedOverride   bool
+	BorderColorFocusedOverride      uint32
+	HasBorderColorUnfocusedOverride bool
+	BorderColorUnfocusedOverride    uint32
+	HasBorderColorUrgentOverride    bool
+	BorderColorUrgentOverride       uint32
+
+	// ruleState records what window rules last applied, so re-evaluating on
+	// app-id/title changes is idempotent and never fights manual changes.
+	ruleState *ruleState
+
 	// Dimension hints from the client. 0 = no preference.
 	MinW, MinH, MaxW, MaxH int32
 
@@ -397,6 +422,9 @@ func (m *Model) nextHiddenWorkspace(output OutputID) string {
 		}
 	}
 	for _, name := range m.sortedWorkspaceNames() {
+		if isScratchpadWorkspace(name) {
+			continue
+		}
 		if m.workspaceVisibleOn(name) == 0 {
 			return name
 		}

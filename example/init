@@ -196,14 +196,36 @@ weirctl bind-pointer $mod+Middle toggle-float
 # ---------------------------------------------------------------------------
 # Window rules
 # ---------------------------------------------------------------------------
-# Rules match new windows by app-id and/or title glob (* ? [...]) and apply
-# before the window is first shown. Actions: float, no-float, ssd, csd,
-# workspace <name>. "weirctl rule list" shows them, "weirctl rule del ..."
+# Rules match windows by app-id and/or title and apply actions. Patterns are
+# globs (* ? [...]) by default; prefix with "re:" (or pass -regex) for RE2
+# regular expressions; prefix with "!" (or use -not-app-id / -not-title) to
+# negate; -i makes matching case-insensitive. Rules are evaluated in order
+# and the last matching rule wins for each property. They run when a window
+# appears and again whenever its app-id or title changes, so dynamic-title
+# rules keep working; when a rule stops matching, the property reverts to the
+# default unless the user changed it manually.
+#
+# Actions: float, no-float, ssd, csd, workspace <name>,
+# output <name|focused>, output-focused, layout <layout> [main-ratio=<f>
+# main-count=<n> main-location=<loc> inner-gap=<px> outer-gap=<px>
+# smart-gaps=on|off] (only on an empty workspace), fullscreen, no-fullscreen,
+# center, size <W>x<H>, pos <X>,<Y> (for floating windows), scratchpad <name>,
+# sticky, no-sticky, border-width <px>, border-color-focused <color>,
+# border-color-unfocused <color>, border-color-urgent <color>.
+# "weirctl rule list" shows him, "weirctl rule test <app_id> <title>" shows
+# which rules match and the resulting properties, "weirctl rule del ..."
 # removes one.
 # weirctl rule add -app-id 'float*' float
 # weirctl rule add -app-id mpv float
 # weirctl rule add -title '*pop-up*' float
 # weirctl rule add -app-id Slack workspace 9
+# weirctl rule add -app-id foot -title 're:^vim' -i float
+# weirctl rule add -not-app-id 'firefox*' sticky
+# weirctl rule add -app-id pulsemixer center size 600x400
+# weirctl rule add -app-id scratchpad-term scratchpad term
+# A window assigned to a scratchpad via a rule is parked out of sight;
+# "weirctl scratchpad <name>" summons it (floating, centered) or hides it.
+# weirctl scratchpad term
 
 # ---------------------------------------------------------------------------
 # Introspection and scripting

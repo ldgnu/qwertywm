@@ -161,14 +161,11 @@ func (m *Model) Arrange() Arrangement {
 			}
 			smartBorderless := m.Borders.SmartBorders && len(activeTiled) == 1 && len(fullscreen) == 0
 			// The compositor draws borders outside the window's content
-			// rectangle, so each window's content must be inset by the border
-			// width within its slot or the outermost borders land outside the
-			// usable area (off screen, or hidden under a bar's exclusive
-			// zone).
-			borderInset := m.Borders.Width
-			if smartBorderless {
-				borderInset = 0
-			}
+			// rectangle, so each window's content must be inset by its
+			// border width within its slot or the outermost borders land
+			// outside the usable area (off screen, or hidden under a bar's
+			// exclusive zone). Per-window rule overrides set the width
+			// individually.
 			laidOut := make([]WindowID, 0, len(activeTiled))
 			for _, id := range activeTiled {
 				r, ok := rects[id]
@@ -178,10 +175,12 @@ func (m *Model) Arrange() Arrangement {
 				p := arr.Placements[id]
 				p.Visible = true
 				p.Tiled = tiledEdges(r, slots, usable)
-				p.Rect = insetForBorder(r, borderInset)
+				borderInset := int32(0)
 				if !smartBorderless {
 					p.Border = m.borderFor(ws, id)
+					borderInset = p.Border.Width
 				}
+				p.Rect = insetForBorder(r, borderInset)
 				arr.Placements[id] = p
 				laidOut = append(laidOut, id)
 			}
@@ -259,13 +258,24 @@ func partition(m *Model, ws *Workspace) (tiled, floating, fullscreen []WindowID)
 	return tiled, floating, fullscreen
 }
 
-// borderFor returns the border for the given window of ws.
+// borderFor returns the border for the given window of ws, honoring
+// per-window rule overrides for width and focused/unfocused color.
 func (m *Model) borderFor(ws *Workspace, id WindowID) Border {
-	color := m.Borders.UnfocusedColor
-	if id != 0 && id == ws.Focus && m.workspaceVisibleOn(ws.Name) == m.FocusedOutput {
-		color = m.Borders.FocusedColor
+	b := Border{Width: m.Borders.Width, Color: m.Borders.UnfocusedColor}
+	w := m.Windows[id]
+	if w != nil && w.HasBorderWidthOverride {
+		b.Width = w.BorderWidthOverride
 	}
-	return Border{Width: m.Borders.Width, Color: color}
+	focused := id != 0 && id == ws.Focus && m.workspaceVisibleOn(ws.Name) == m.FocusedOutput
+	if focused {
+		b.Color = m.Borders.FocusedColor
+		if w != nil && w.HasBorderColorFocusedOverride {
+			b.Color = w.BorderColorFocusedOverride
+		}
+	} else if w != nil && w.HasBorderColorUnfocusedOverride {
+		b.Color = w.BorderColorUnfocusedOverride
+	}
+	return b
 }
 
 // tiledEdges computes which edges of rect are adjacent to either another

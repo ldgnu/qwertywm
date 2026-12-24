@@ -73,6 +73,14 @@ type Window struct {
 	Focused    bool   `json:"focused"`
 	PID        int    `json:"pid,omitempty"`
 	Identifier string `json:"identifier,omitempty"`
+	// Per-window rule properties saved/restored with the session.
+	Sticky               bool    `json:"sticky,omitempty"`
+	Scratchpad           string  `json:"scratchpad,omitempty"`
+	DecorationOverride   string  `json:"decoration_override,omitempty"`
+	BorderWidthOverride  *int32  `json:"border_width_override,omitempty"`
+	BorderColorFocused   *uint32 `json:"border_color_focused_override,omitempty"`
+	BorderColorUnfocused *uint32 `json:"border_color_unfocused_override,omitempty"`
+	BorderColorUrgent    *uint32 `json:"border_color_urgent_override,omitempty"`
 }
 
 // ParseState decodes a raw qwertywm state snapshot. Invalid or null JSON

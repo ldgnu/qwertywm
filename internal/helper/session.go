@@ -93,6 +93,14 @@ type SessionWindow struct {
 	LaunchID   int    `json:"launch_id"`
 	PID        int    `json:"pid,omitempty"`
 	Identifier string `json:"identifier,omitempty"`
+	// Per-window rule properties that must survive a session restore.
+	Sticky               bool    `json:"sticky,omitempty"`
+	Scratchpad           string  `json:"scratchpad,omitempty"`
+	Decoration           string  `json:"decoration,omitempty"`
+	BorderWidth          *int32  `json:"border_width,omitempty"`
+	BorderColorFocused   *uint32 `json:"border_color_focused,omitempty"`
+	BorderColorUnfocused *uint32 `json:"border_color_unfocused,omitempty"`
+	BorderColorUrgent    *uint32 `json:"border_color_urgent,omitempty"`
 }
 
 // LaunchMap is the user-provided fallback map for apps whose argv cannot be
@@ -338,17 +346,24 @@ func BuildSession(st State, proc ProcReader, opts SessionOptions) Session {
 		}
 
 		sw := SessionWindow{
-			Order:      len(s.Windows),
-			AppID:      w.AppID,
-			Title:      truncateStr(w.Title, MaxSessionTitleLen),
-			Workspace:  w.Workspace,
-			Output:     outputForWS(w.Workspace),
-			Floating:   w.Floating,
-			Fullscreen: w.Fullscreen,
-			Focused:    w.Focused,
-			LaunchID:   -1,
-			PID:        w.PID,
-			Identifier: truncateStr(w.Identifier, MaxSessionIdentLen),
+			Order:                len(s.Windows),
+			AppID:                w.AppID,
+			Title:                truncateStr(w.Title, MaxSessionTitleLen),
+			Workspace:            w.Workspace,
+			Output:               outputForWS(w.Workspace),
+			Floating:             w.Floating,
+			Fullscreen:           w.Fullscreen,
+			Focused:              w.Focused,
+			LaunchID:             -1,
+			PID:                  w.PID,
+			Identifier:           truncateStr(w.Identifier, MaxSessionIdentLen),
+			Sticky:               w.Sticky,
+			Scratchpad:           truncateStr(w.Scratchpad, MaxSessionWsLen),
+			Decoration:           w.DecorationOverride,
+			BorderWidth:          w.BorderWidthOverride,
+			BorderColorFocused:   w.BorderColorFocused,
+			BorderColorUnfocused: w.BorderColorUnfocused,
+			BorderColorUrgent:    w.BorderColorUrgent,
 		}
 		if w.Floating && w.Width > 0 && w.Height > 0 {
 			sw.Rect = &Rect{X: w.X, Y: w.Y, W: w.Width, H: w.Height}
@@ -715,6 +730,13 @@ func SanitizeSession(s Session) (Session, []string) {
 		w.Workspace = truncateStr(w.Workspace, MaxSessionWsLen)
 		w.Output = truncateStr(w.Output, MaxSessionOutputLen)
 		w.Identifier = truncateStr(w.Identifier, MaxSessionIdentLen)
+		w.Scratchpad = truncateStr(w.Scratchpad, MaxSessionWsLen)
+		if w.Decoration != "ssd" && w.Decoration != "csd" {
+			w.Decoration = ""
+		}
+		if w.BorderWidth != nil && (*w.BorderWidth < 0 || *w.BorderWidth > 64) {
+			w.BorderWidth = nil
+		}
 		out.Windows = append(out.Windows, w)
 	}
 	return out, issues

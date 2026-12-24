@@ -83,7 +83,8 @@ func init() {
 		{"unbind-pointer", "unbind-pointer <mods+button>", "remove a pointer binding", "bindings", cmdUnbindPointer},
 		{"list-bindings", "list-bindings", "list all key and pointer bindings", "bindings", cmdListBindings},
 
-		{"rule", "rule add|del [-app-id <glob>] [-title <glob>] <action> | rule list", "manage window rules (float|no-float|ssd|csd|workspace <ws>)", "rules", cmdRule},
+		{"rule", "rule add|del|list|test [-app-id <pat>] [-title <pat>] [-not-app-id <pat>] [-not-title <pat>] [-i] [-regex] <action> [arg]", "manage window rules (float|no-float|ssd|csd|workspace|output|output-focused|layout|fullscreen|no-fullscreen|center|size|pos|scratchpad|sticky|no-sticky|border-width|border-color-*); rule list; rule test <app_id> <title>", "rules", cmdRule},
+		{"scratchpad", "scratchpad <name>", "summon or hide the window assigned to a scratchpad (via a scratchpad rule)", "windows", cmdScratchpad},
 
 		{"keyboard-layout", "keyboard-layout [-options O] [-variant V] [-device <glob>] ... <layout>", "set the xkb keymap for matching keyboards", "input", cmdKeyboardLayout},
 		{"input", "input <device-glob> <property> <value>", "set a libinput device property (run \"input\" alone to list them)", "input", cmdInput},
@@ -337,7 +338,9 @@ func (m *Model) cycleWorkspaces() []string {
 	var extra []string
 	for _, internal := range m.sortedWorkspaceNames() {
 		ws := m.Workspaces[internal]
-		if ws.WindowCount() == 0 {
+		// Extra workspaces are the non-empty ones (scratchpad parking
+		// workspaces are hidden and not part of the user-facing cycle).
+		if ws.WindowCount() == 0 || isScratchpadWorkspace(internal) {
 			continue
 		}
 		user := userWorkspaceName(internal)
@@ -405,6 +408,8 @@ func (m *Model) View(userName string, greedy bool) error {
 		for _, outID := range m.outputOrder {
 			name := m.ResolveWorkspace(userName, outID)
 			ws := m.ensureWorkspace(name)
+			old := m.Outputs[outID].Workspace
+			m.carryStickyWindows(old, name)
 			m.Outputs[outID].Workspace = name
 			m.Outputs[outID].workspaceAutoAssigned = false
 			ws.FocusContainer = 0
@@ -435,12 +440,16 @@ func (m *Model) View(userName string, greedy bool) error {
 			m.markChanged()
 			return nil
 		}
+		oldOther := m.Outputs[other].Workspace
+		m.carryStickyWindows(out.Workspace, name)
+		m.carryStickyWindows(oldOther, out.Workspace)
 		m.Outputs[other].Workspace = out.Workspace
 		m.Outputs[other].workspaceAutoAssigned = false
 	}
 	if ws.FocusContainer != 0 {
 		ws.FocusContainer = 0
 	}
+	m.carryStickyWindows(out.Workspace, name)
 	out.Workspace = name
 	out.workspaceAutoAssigned = false
 	m.markChanged()

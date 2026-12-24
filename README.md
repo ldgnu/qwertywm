@@ -243,7 +243,44 @@ qwertywmctl close                   # Cerrar ventana
 qwertywmctl spawn kitty             # Abrir app
 qwertywmctl set gaps 4 8            # Configurar gaps
 qwertywmctl workspace-mode independent  # Modo workspaces independientes
+qwertywmctl rule list               # Reglas de ventana cargadas
+qwertywmctl rule test foot vim      # Qué reglas matchean y resultado
 ```
+
+---
+
+## Reglas de ventana
+
+Las reglas matchean ventanas por `app-id` y/o `title` y aplican acciones.
+Los patrones son globs (`* ? [...]`) por defecto; el prefijo `re:` (o el flag
+`-regex`) habilita regex RE2; `!` / `-not-app-id` / `-not-title` niegan; `-i`
+hace el match case-insensitive. Se evalúan en orden y **la última coincidencia
+gana por propiedad**. Se reevalúan al mapear y cada vez que cambia el
+`app-id` o el `title` (sin ping-pong); si una regla deja de matchear, la
+propiedad vuelve al default salvo que el usuario la haya cambiado a mano.
+
+```sh
+qwertywmctl rule add -app-id mpv float
+qwertywmctl rule add -title '*pop-up*' float
+qwertywmctl rule add -app-id Slack workspace 9
+qwertywmctl rule add -app-id foot -title 're:^vim' -i float
+qwertywmctl rule add -not-app-id 'firefox*' sticky
+qwertywmctl rule add -app-id pulsemixer center size 600x400
+qwertywmctl rule add -app-id scratchpad-term scratchpad term
+qwertywmctl scratchpad term         # traer u ocultar el scratchpad
+```
+
+Acciones: `float`, `no-float`, `ssd`, `csd`, `workspace <name>`,
+`output <name|focused>`, `output-focused`, `layout <layout> [main-ratio=<f>
+main-count=<n> main-location=<loc> inner-gap=<px> outer-gap=<px>
+smart-gaps=on|off]` (sólo en workspace vacío), `fullscreen`, `no-fullscreen`,
+`center`, `size <W>x<H>`, `pos <X>,<Y>` (flotantes), `scratchpad <name>`,
+`sticky`, `no-sticky`, `border-width <px>`, `border-color-focused <color>`,
+`border-color-unfocused <color>`, `border-color-urgent <color>`.
+
+Las propiedades por ventana (scratchpad, sticky, overrides de borde, geometría
+flotante) sobreviven el session restore y el reload de config; se limpian al
+cerrar la ventana y, en reload, las reglas se resetean y re-aplican.
 
 ---
 

@@ -144,6 +144,16 @@ type WindowSnapshot struct {
 	Focused      bool   `json:"focused"`
 	PID          int    `json:"pid,omitempty"`
 	Identifier   string `json:"identifier,omitempty"`
+	// Sticky and Scratchpad are per-window rule properties. Border
+	// overrides are omitted when unset.
+	Sticky     bool   `json:"sticky,omitempty"`
+	Scratchpad string `json:"scratchpad,omitempty"`
+	// DecorationOverride is "ssd" or "csd" when a rule forces it.
+	DecorationOverride   string  `json:"decoration_override,omitempty"`
+	BorderWidthOverride  *int32  `json:"border_width_override,omitempty"`
+	BorderColorFocused   *uint32 `json:"border_color_focused_override,omitempty"`
+	BorderColorUnfocused *uint32 `json:"border_color_unfocused_override,omitempty"`
+	BorderColorUrgent    *uint32 `json:"border_color_urgent_override,omitempty"`
 }
 
 // colorString renders a color the same way the set command accepts it.
@@ -235,30 +245,50 @@ func (m *Model) Snapshot() Snapshot {
 				}
 			}
 		}
-		s.Windows = append(s.Windows, WindowSnapshot{
-			ID:           id,
-			AppID:        w.AppID,
-			Title:        w.Title,
-			Workspace:    w.Workspace,
-			Floating:     w.Floating,
-			Fullscreen:   w.FullscreenOn != 0,
-			Parent:       w.Parent,
-			NodeID:       nodeID,
-			MinWidth:     w.MinW,
-			MinHeight:    w.MinH,
-			MaxWidth:     w.MaxW,
-			MaxHeight:    w.MaxH,
-			X:            p.Rect.X,
-			Y:            p.Rect.Y,
-			Width:        p.Rect.W,
-			Height:       p.Rect.H,
-			ActualWidth:  w.ActualW,
-			ActualHeight: w.ActualH,
-			Visible:      p.Visible,
-			Focused:      p.Focused,
-			PID:          w.PID,
-			Identifier:   w.Identifier,
-		})
+		ws := WindowSnapshot{
+			ID:                 id,
+			AppID:              w.AppID,
+			Title:              w.Title,
+			Workspace:          w.Workspace,
+			Floating:           w.Floating,
+			Fullscreen:         w.FullscreenOn != 0,
+			Parent:             w.Parent,
+			NodeID:             nodeID,
+			MinWidth:           w.MinW,
+			MinHeight:          w.MinH,
+			MaxWidth:           w.MaxW,
+			MaxHeight:          w.MaxH,
+			X:                  p.Rect.X,
+			Y:                  p.Rect.Y,
+			Width:              p.Rect.W,
+			Height:             p.Rect.H,
+			ActualWidth:        w.ActualW,
+			ActualHeight:       w.ActualH,
+			Visible:            p.Visible,
+			Focused:            p.Focused,
+			PID:                w.PID,
+			Identifier:         w.Identifier,
+			Sticky:             w.Sticky,
+			Scratchpad:         w.Scratchpad,
+			DecorationOverride: w.DecorationOverride,
+		}
+		if w.HasBorderWidthOverride {
+			v := w.BorderWidthOverride
+			ws.BorderWidthOverride = &v
+		}
+		if w.HasBorderColorFocusedOverride {
+			v := w.BorderColorFocusedOverride
+			ws.BorderColorFocused = &v
+		}
+		if w.HasBorderColorUnfocusedOverride {
+			v := w.BorderColorUnfocusedOverride
+			ws.BorderColorUnfocused = &v
+		}
+		if w.HasBorderColorUrgentOverride {
+			v := w.BorderColorUrgentOverride
+			ws.BorderColorUrgent = &v
+		}
+		s.Windows = append(s.Windows, ws)
 	}
 
 	for _, b := range m.Bindings {

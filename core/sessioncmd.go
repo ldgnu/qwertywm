@@ -99,9 +99,11 @@ func cmdRestoreWorkspace(m *Model, args []string) (string, error) {
 				// Swap the destination's current workspace to the other
 				// output so the workspace appears exactly once.
 				otherOut := m.Outputs[other]
+				m.carryStickyWindows(otherOut.Workspace, out.Workspace)
 				otherOut.Workspace = out.Workspace
 				otherOut.workspaceAutoAssigned = false
 			}
+			m.carryStickyWindows(out.Workspace, name)
 			ws.FocusContainer = 0
 			out.Workspace = name
 			out.workspaceAutoAssigned = false
@@ -119,7 +121,7 @@ func cmdRestoreWorkspace(m *Model, args []string) (string, error) {
 	return "", nil
 }
 
-const restoreWindowUsage = "usage: restore-window <window-id> [workspace <ws>] [floating <x> <y> <w> <h> | tiled] [fullscreen on|off] [focus]"
+const restoreWindowUsage = "usage: restore-window <window-id> [workspace <ws>] [floating <x> <y> <w> <h> | tiled] [fullscreen on|off] [sticky on|off] [scratchpad <name>] [decoration ssd|csd] [border-width <px>] [border-color-focused|unfocused|urgent <color>] [focus]"
 
 type restoreWindowOpts struct {
 	hasWorkspace bool
@@ -129,6 +131,18 @@ type restoreWindowOpts struct {
 	rect         Rect
 	hasFullscr   bool
 	fullscreen   bool
+	hasSticky    bool
+	sticky       bool
+	scratchpad   string
+	decoration   string
+	hasBorderW   bool
+	borderW      int32
+	hasColorFoc  bool
+	colorFoc     uint32
+	hasColorUnf  bool
+	colorUnf     uint32
+	hasColorUrg  bool
+	colorUrg     uint32
 	focus        bool
 }
 
@@ -193,6 +207,54 @@ func cmdRestoreWindow(m *Model, args []string) (string, error) {
 			opts.hasFullscr = true
 			opts.fullscreen = args[i+1] == "on"
 			i++
+		case "sticky":
+			if i+1 >= len(args) || (args[i+1] != "on" && args[i+1] != "off") {
+				return "", cmdErrf(restoreWindowUsage)
+			}
+			opts.hasSticky, opts.sticky = true, args[i+1] == "on"
+			i++
+		case "scratchpad":
+			if i+1 >= len(args) || args[i+1] == "" {
+				return "", cmdErrf(restoreWindowUsage)
+			}
+			if strings.ContainsAny(args[i+1], "\x00\n") {
+				return "", cmdErrf("invalid scratchpad name %q", args[i+1])
+			}
+			opts.scratchpad = args[i+1]
+			i++
+		case "decoration":
+			if i+1 >= len(args) || (args[i+1] != "ssd" && args[i+1] != "csd") {
+				return "", cmdErrf(restoreWindowUsage)
+			}
+			opts.decoration = args[i+1]
+			i++
+		case "border-width":
+			if i+1 >= len(args) {
+				return "", cmdErrf(restoreWindowUsage)
+			}
+			v, err := strconv.ParseInt(args[i+1], 10, 32)
+			if err != nil || v < 0 || v > 64 {
+				return "", cmdErrf("invalid border width %q (want 0..64)", args[i+1])
+			}
+			opts.hasBorderW, opts.borderW = true, int32(v)
+			i++
+		case "border-color-focused", "border-color-unfocused", "border-color-urgent":
+			if i+1 >= len(args) {
+				return "", cmdErrf(restoreWindowUsage)
+			}
+			c, err := parseColor(args[i+1])
+			if err != nil {
+				return "", err
+			}
+			switch args[i] {
+			case "border-color-focused":
+				opts.hasColorFoc, opts.colorFoc = true, c
+			case "border-color-unfocused":
+				opts.hasColorUnf, opts.colorUnf = true, c
+			case "border-color-urgent":
+				opts.hasColorUrg, opts.colorUrg = true, c
+			}
+			i++
 		case "focus":
 			opts.focus = true
 		default:
@@ -242,7 +304,33 @@ func cmdRestoreWindow(m *Model, args []string) (string, error) {
 			m.WindowExitFullscreenRequested(w.ID)
 		}
 	}
-	// 4. Focus last so intermediate moves do not flicker focus.
+	// 4. Per-window rule properties (persisted across session restore).
+	if opts.hasSticky {
+		w.Sticky = opts.sticky
+	}
+	if opts.scratchpad != "" {
+		w.Scratchpad = opts.scratchpad
+	}
+	if opts.decoration != "" {
+		w.DecorationOverride = opts.decoration
+	}
+	if opts.hasBorderW {
+		w.HasBorderWidthOverride = true
+		w.BorderWidthOverride = opts.borderW
+	}
+	if opts.hasColorFoc {
+		w.HasBorderColorFocusedOverride = true
+		w.BorderColorFocusedOverride = opts.colorFoc
+	}
+	if opts.hasColorUnf {
+		w.HasBorderColorUnfocusedOverride = true
+		w.BorderColorUnfocusedOverride = opts.colorUnf
+	}
+	if opts.hasColorUrg {
+		w.HasBorderColorUrgentOverride = true
+		w.BorderColorUrgentOverride = opts.colorUrg
+	}
+	// 5. Focus last so intermediate moves do not flicker focus.
 	if opts.focus {
 		m.focusWindow(w)
 	}
