@@ -50,11 +50,14 @@ func DefaultHotplugLogPath() string {
 
 // DaemonConfig configures a Daemon. Zero values pick production defaults.
 type DaemonConfig struct {
-	HelperSock        string
-	SwayIPCSock       string
-	IPCPath           string
-	Command           func(args ...string) (string, error)
-	MonitorsApply     func() error
+	HelperSock    string
+	SwayIPCSock   string
+	IPCPath       string
+	Command       func(args ...string) (string, error)
+	MonitorsApply func() error
+	// WallpaperRestore is called after a real hotplug (added output) to
+	// reapply wallpapers. nil disables it.
+	WallpaperRestore  func() error
 	HotplugDelay      time.Duration // <0 disables the post-apply delay
 	HotplugLogPath    string        // "-" disables logging
 	SubscribeRetryMin time.Duration
@@ -472,6 +475,13 @@ func (d *Daemon) runHotplug(res HotplugResult) {
 	if res.Restore != "" {
 		_, _ = d.command("focus-output", res.Restore)
 		d.logHotplug("restore focus=" + res.Restore)
+	}
+	if d.cfg.WallpaperRestore != nil {
+		if err := d.cfg.WallpaperRestore(); err != nil {
+			d.logHotplug(fmt.Sprintf("wallpaper restore falló: %v", err))
+		} else {
+			d.logHotplug("wallpaper restore")
+		}
 	}
 }
 

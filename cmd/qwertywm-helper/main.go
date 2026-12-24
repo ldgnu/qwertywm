@@ -64,7 +64,9 @@ func printUsage() {
 }
 
 func runDaemon() int {
-	d := helper.NewDaemon(helper.DaemonConfig{})
+	d := helper.NewDaemon(helper.DaemonConfig{
+		WallpaperRestore: helper.DefaultWallpaperRestore,
+	})
 	if err := d.Start(); err != nil {
 		fmt.Fprintln(os.Stderr, "qwertywm-helper:", err)
 		return 1
