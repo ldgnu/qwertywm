@@ -9,14 +9,26 @@ import (
 // and the oracle for integration tests, so its field names are part of
 // weir's public interface — change them deliberately.
 type Snapshot struct {
-	Mode          WorkspaceMode       `json:"mode"`
-	FocusedOutput string              `json:"focused_output,omitempty"`
-	FocusedWindow WindowID            `json:"focused_window,omitempty"`
-	Settings      SettingsSnapshot    `json:"settings"`
-	Outputs       []OutputSnapshot    `json:"outputs"`
-	Workspaces    []WorkspaceSnapshot `json:"workspaces"`
-	Windows       []WindowSnapshot    `json:"windows"`
-	Bindings      []BindingSnapshot   `json:"bindings,omitempty"`
+	Mode          WorkspaceMode        `json:"mode"`
+	FocusedOutput string               `json:"focused_output,omitempty"`
+	FocusedWindow WindowID             `json:"focused_window,omitempty"`
+	Settings      SettingsSnapshot     `json:"settings"`
+	Outputs       []OutputSnapshot     `json:"outputs"`
+	Workspaces    []WorkspaceSnapshot  `json:"workspaces"`
+	Windows       []WindowSnapshot     `json:"windows"`
+	Scratchpads   []ScratchpadSnapshot `json:"scratchpads,omitempty"`
+	Bindings      []BindingSnapshot    `json:"bindings,omitempty"`
+}
+
+// ScratchpadSnapshot is the JSON form of a scratchpad definition.
+type ScratchpadSnapshot struct {
+	Name           string   `json:"name"`
+	Window         WindowID `json:"window,omitempty"`
+	Width          int32    `json:"width,omitempty"`
+	Height         int32    `json:"height,omitempty"`
+	Spawn          string   `json:"spawn,omitempty"`
+	Shown          bool     `json:"shown"`
+	ShownWorkspace string   `json:"shown_workspace,omitempty"`
 }
 
 // SettingsSnapshot holds the global (non-per-workspace) settings so that
@@ -125,6 +137,8 @@ type WindowSnapshot struct {
 	Workspace  string   `json:"workspace"`
 	Floating   bool     `json:"floating,omitempty"`
 	Fullscreen bool     `json:"fullscreen,omitempty"`
+	// Scratchpad is the scratchpad name this window belongs to, if any.
+	Scratchpad string `json:"scratchpad,omitempty"`
 	// Parent and the size hints are reported so "why did/didn't this
 	// window float by default" is answerable from get windows.
 	Parent    WindowID `json:"parent,omitempty"`
@@ -208,6 +222,13 @@ func (m *Model) Snapshot() Snapshot {
 	}
 
 	for _, name := range m.sortedWorkspaceNames() {
+		// Hidden scratchpad workspaces are an implementation detail of the
+		// scratchpad commands: they are never visible and must not show up
+		// in bars/workspace lists, so they are omitted here (the scratchpad
+		// itself is reported in Snapshot.Scratchpads).
+		if isScratchpadWorkspace(name) {
+			continue
+		}
 		ws := m.Workspaces[name]
 		focusMode := "window"
 		if ws.FocusContainer != 0 {
@@ -272,6 +293,7 @@ func (m *Model) Snapshot() Snapshot {
 			Workspace:    w.Workspace,
 			Floating:     w.Floating,
 			Fullscreen:   w.FullscreenOn != 0,
+			Scratchpad:   w.Scratchpad,
 			Parent:       w.Parent,
 			NodeID:       nodeID,
 			MinWidth:     w.MinW,
@@ -290,6 +312,27 @@ func (m *Model) Snapshot() Snapshot {
 			PID:          w.PID,
 			Identifier:   w.Identifier,
 		})
+	}
+
+	for _, name := range m.sortedScratchpadNames() {
+		sc := m.Scratchpads[name]
+		if sc == nil {
+			continue
+		}
+		snap := ScratchpadSnapshot{
+			Name:   sc.Name,
+			Width:  sc.Width,
+			Height: sc.Height,
+			Spawn:  sc.Spawn,
+			Shown:  sc.Shown,
+		}
+		if w := m.scratchpadWindow(sc); w != nil {
+			snap.Window = w.ID
+		}
+		if sc.Shown {
+			snap.ShownWorkspace = sc.ShownWorkspace
+		}
+		s.Scratchpads = append(s.Scratchpads, snap)
 	}
 
 	if bindings := m.cachedBindingSnapshots(); len(bindings) > 0 {

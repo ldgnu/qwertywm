@@ -33,6 +33,7 @@ type command struct {
 var helpGroups = []string{
 	"windows",
 	"workspaces",
+	"scratchpads",
 	"outputs",
 	"layout",
 	"settings",
@@ -66,6 +67,8 @@ func init() {
 		{"send", "send <workspace>", "move the focused window to a workspace", "workspaces", cmdSend},
 		{"workspace-mode", "workspace-mode independent|locked", "set how workspaces map to outputs", "workspaces", cmdWorkspaceMode},
 
+		{"scratchpad", "scratchpad add <name> [size <W>x<H>] [spawn <cmd...>] | show|hide|toggle <name> | list | remove <name>", "named hidden windows: summon/toggle on demand, parked out of tiling and bars", "scratchpads", cmdScratchpad},
+
 		{"focus-output", "focus-output next|prev|left|right|up|down|<name>", "focus another output", "outputs", cmdFocusOutput},
 		{"send-to-output", "send-to-output next|prev|left|right|up|down|<name>", "move the focused window to another output", "outputs", cmdSendToOutput},
 
@@ -83,7 +86,7 @@ func init() {
 		{"unbind-pointer", "unbind-pointer <mods+button>", "remove a pointer binding", "bindings", cmdUnbindPointer},
 		{"list-bindings", "list-bindings", "list all key and pointer bindings", "bindings", cmdListBindings},
 
-		{"rule", "rule add|del [-app-id <glob>] [-title <glob>] <action> | rule list", "manage window rules (float|no-float|ssd|csd|workspace <ws>)", "rules", cmdRule},
+		{"rule", "rule add|del [-app-id <glob>] [-title <glob>] <action> | rule list", "manage window rules (float|no-float|ssd|csd|workspace <ws>|scratchpad <name>)", "rules", cmdRule},
 
 		{"keyboard-layout", "keyboard-layout [-options O] [-variant V] [-device <glob>] ... <layout>", "set the xkb keymap for matching keyboards", "input", cmdKeyboardLayout},
 		{"input", "input <device-glob> <property> <value>", "set a libinput device property (run \"input\" alone to list them)", "input", cmdInput},
@@ -94,7 +97,7 @@ func init() {
 
 		{"spawn", "spawn <command...>", "run a shell command", "session", cmdSpawn},
 		{"restore-workspace", "restore-workspace <output|-> <workspace> <layout> [main-ratio=<f>] [main-count=<n>] [main-location=<loc>]", "set a workspace layout/params and show it on an output (session restore)", "session", cmdRestoreWorkspace},
-		{"restore-window", "restore-window <window-id> [workspace <ws>] [floating <x> <y> <w> <h> | tiled] [fullscreen on|off] [focus]", "move/float/fullscreen/focus a window by id (session restore)", "session", cmdRestoreWindow},
+		{"restore-window", "restore-window <window-id> [workspace <ws>] [floating <x> <y> <w> <h> | tiled] [fullscreen on|off] [scratchpad <name>] [focus]", "move/float/fullscreen/scratchpad/focus a window by id (session restore)", "session", cmdRestoreWindow},
 		{"exit", "exit", "end the Wayland session", "session", cmdExit},
 	}
 }
@@ -336,6 +339,9 @@ func (m *Model) cycleWorkspaces() []string {
 	}
 	var extra []string
 	for _, internal := range m.sortedWorkspaceNames() {
+		if isScratchpadWorkspace(internal) {
+			continue
+		}
 		ws := m.Workspaces[internal]
 		if ws.WindowCount() == 0 {
 			continue
@@ -401,10 +407,16 @@ func (m *Model) View(userName string, greedy bool) error {
 	if len(m.Outputs) == 0 {
 		return cmdErrf("no outputs")
 	}
+	if isScratchpadWorkspace(userName) {
+		return cmdErrf("workspace %q does not exist", userName)
+	}
 	if m.Mode == ModeLocked {
 		for _, outID := range m.outputOrder {
 			name := m.ResolveWorkspace(userName, outID)
 			ws := m.ensureWorkspace(name)
+			if m.Outputs[outID].Workspace != name {
+				m.hideScratchpadsShownOnOutput(outID)
+			}
 			m.Outputs[outID].Workspace = name
 			m.Outputs[outID].workspaceAutoAssigned = false
 			ws.FocusContainer = 0
@@ -416,6 +428,9 @@ func (m *Model) View(userName string, greedy bool) error {
 	out := m.Outputs[m.FocusedOutput]
 	name := m.ResolveWorkspace(userName, m.FocusedOutput)
 	ws := m.ensureWorkspace(name)
+	if isScratchpadWorkspace(name) {
+		return cmdErrf("workspace %q does not exist", userName)
+	}
 	if out.Workspace == name {
 		// Viewing the already-shown workspace is still an explicit choice:
 		// it must not be replaced by a later rename-time restoration.
@@ -432,15 +447,18 @@ func (m *Model) View(userName string, greedy bool) error {
 			if ws.FocusContainer != 0 {
 				ws.FocusContainer = 0
 			}
+			m.hideScratchpadsNotOnFocusedOutput()
 			m.markChanged()
 			return nil
 		}
+		m.hideScratchpadsShownOnOutput(other)
 		m.Outputs[other].Workspace = out.Workspace
 		m.Outputs[other].workspaceAutoAssigned = false
 	}
 	if ws.FocusContainer != 0 {
 		ws.FocusContainer = 0
 	}
+	m.hideScratchpadsShownOnOutput(m.FocusedOutput)
 	out.Workspace = name
 	out.workspaceAutoAssigned = false
 	m.markChanged()
@@ -509,6 +527,9 @@ func cmdFocusOutput(m *Model, args []string) (string, error) {
 	}
 	if target != m.FocusedOutput {
 		m.FocusedOutput = target
+		// Scratchpads are summoned on the output you are looking at:
+		// focusing another output hides any shown elsewhere.
+		m.hideScratchpadsNotOnFocusedOutput()
 		m.markChanged()
 	}
 	return "", nil
@@ -1143,7 +1164,7 @@ func cmdWorkspaceMode(m *Model, args []string) (string, error) {
 
 func cmdGet(m *Model, args []string) (string, error) {
 	if len(args) != 1 {
-		return "", cmdErrf("usage: get state|outputs|windows|workspaces|settings")
+		return "", cmdErrf("usage: get state|outputs|windows|workspaces|settings|scratchpads")
 	}
 	var v any
 	switch args[0] {
@@ -1157,8 +1178,10 @@ func cmdGet(m *Model, args []string) (string, error) {
 		v = m.Snapshot().Workspaces
 	case "settings":
 		v = m.Snapshot().Settings
+	case "scratchpads":
+		v = m.Snapshot().Scratchpads
 	default:
-		return "", cmdErrf("usage: get state|outputs|windows|workspaces|settings")
+		return "", cmdErrf("usage: get state|outputs|windows|workspaces|settings|scratchpads")
 	}
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {

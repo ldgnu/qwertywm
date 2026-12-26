@@ -85,6 +85,8 @@ type Window struct {
 	Focused    bool        `json:"focused"`
 	PID        int         `json:"pid,omitempty"`
 	Identifier string      `json:"identifier,omitempty"`
+	// Scratchpad is the scratchpad name the window belongs to, if any.
+	Scratchpad string `json:"scratchpad,omitempty"`
 }
 
 // ParseState decodes a raw qwertywm state snapshot. Invalid or null JSON
