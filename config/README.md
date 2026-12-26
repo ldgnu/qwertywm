@@ -46,6 +46,25 @@ el bloque corre en cada sourceo, los bordes siguen al tema tras un hot-reload,
 `Super+Shift+c` o `Super+Shift+t`/`theme-cycle`; si falla o no hay tema, el
 fallback silencioso (`|| true`) deja seguir la carga de la config.
 
+### GTK e iconos del tema
+
+`theme-apply` (config/bin/theme-apply) también renderiza
+`~/.config/gtk-3.0/gtk.css` y `~/.config/gtk-4.0/gtk.css` con la paleta del
+tema activo (colores, radios `x_gtk_radius`, `-gtk-icon-style: symbolic`) y
+suma ambos archivos al backup/rollback y a `last-apply.json`. `--no-gtk` los
+saltea. Las apps GTK ya abiertas necesitan reiniciarse para tomar el CSS
+nuevo. El tint de iconos de Rolight lo hace `~/.local/share/rolight/local.py`
+(lee el `accent` de `~/.local/share/qwerty-themes/themes/palette/<tema>.conf`)
+y requiere relanzar Rolight tras cambiar de tema; los iconos se normalizan a
+canvas 32x32 RGBA (contenido 28x28 + 2px padding). La tipografía de Rolight
+(`x_rolight_font`) se aplica a todo el texto/controles del panel con fallback
+`"Share Tech Mono", "DejaVu Sans Mono", monospace` (matrix cae a Share Tech
+Mono sin Terminus) y `.glyph` conserva `JetBrainsMono Nerd Font`.
+`theme-apply` también cubre mpv, bat, wofi, tmux, Obsidian y fzf (flags
+`--no-mpv`, `--no-bat`, `--no-wofi`, `--no-tmux`, `--no-obsidian`); wmenu lee
+la paleta activa en cada apertura. Detalle y tabla de cobertura por app en
+`~/Proyectos/qwerty-themes/themes/README.md`.
+
 ## Arranque de la sesión
 
 La sesión se inicia con `config/bin/start-qwertywm`, que prepara el entorno
