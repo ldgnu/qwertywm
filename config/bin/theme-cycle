@@ -18,5 +18,14 @@ case "$cur" in
   matrix) next=bw ;;
   *) next=bw ;;
 esac
-theme-apply --go "$next"
+tmp_err="$(mktemp "${TMPDIR:-/tmp}/theme-cycle.XXXXXX")"
+if ! theme-apply --go "$next" 2>"$tmp_err"; then
+  err="$(tail -n 1 "$tmp_err" | tr -d '\r\n')"
+  rm -f "$tmp_err"
+  msg="falló $next: ${err:-ver stderr/log}"
+  notify-send -a Qwerty "Tema" "$msg" >/dev/null 2>&1 || true
+  echo "theme-cycle: $msg" >&2
+  exit 1
+fi
+rm -f "$tmp_err"
 notify-send -a Qwerty "Tema" "$next" || true

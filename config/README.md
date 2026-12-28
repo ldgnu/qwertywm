@@ -62,8 +62,12 @@ canvas 32x32 RGBA (contenido 28x28 + 2px padding). La tipografía de Rolight
 Mono sin Terminus) y `.glyph` conserva `JetBrainsMono Nerd Font`.
 `theme-apply` también cubre mpv, bat, wofi, tmux, Obsidian y fzf (flags
 `--no-mpv`, `--no-bat`, `--no-wofi`, `--no-tmux`, `--no-obsidian`); wmenu lee
-la paleta activa en cada apertura. Detalle y tabla de cobertura por app en
-`~/Proyectos/qwerty-themes/themes/README.md`.
+la paleta activa en cada apertura. Los archivos parcialmente mergeados
+(`herdr/config.toml`, `btop.conf`, `mpv.conf`, `bat/config`, `tmux.conf`,
+Obsidian `appearance.json`, `opencode/cli.json`) preservan contenido ajeno y
+no bloquean por deriva; los render puros sí (exit 3 salvo `--force`).
+`theme-cycle` notifica por `notify-send` si el apply falla. Detalle y tabla de
+cobertura por app en `~/Proyectos/qwerty-themes/themes/README.md`.
 
 ## Arranque de la sesión
 
