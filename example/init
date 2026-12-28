@@ -64,6 +64,8 @@ weirctl workspace-mode independent
 # Used by the helper's session restore planner:
 # weirctl restore-workspace HDMI-A-1 2 fibonacci main-ratio=0.6 main-count=1 main-location=left
 # weirctl restore-window 7 workspace 2 floating 200 150 900 600 fullscreen off focus
+# Scratchpad windows persist across session restore (assigned by name):
+# weirctl restore-window 8 scratchpad music
 
 # Keyboard layouts. Requires xkbcli (libxkbcommon-tools) on PATH. The
 # -device glob targets specific keyboards by name; run "weirctl list-inputs"
@@ -194,16 +196,36 @@ weirctl bind-pointer $mod+Right  resize
 weirctl bind-pointer $mod+Middle toggle-float
 
 # ---------------------------------------------------------------------------
+# Scratchpads
+# ---------------------------------------------------------------------------
+# Named hidden windows (i3/Hyprland style). A scratchpad window stays
+# managed but parked floating on a private hidden workspace: it never tiles,
+# never appears in bars or the workspace list. "toggle" summons it centered
+# and floating on the current output/workspace, and a second toggle hides it
+# and returns focus to the previous window. Changing workspace or focusing
+# another output hides it automatically. Survives reload-config and session
+# restore.
+#   weirctl scratchpad add notes [size 900x600] [spawn foot -e vim]
+#   weirctl scratchpad toggle notes
+#   weirctl scratchpad show|hide|list|remove notes
+#   weirctl rule add -app-id mpv scratchpad music
+weirctl scratchpad add notes size 900x600
+weirctl bind $mod+n scratchpad toggle notes
+# weirctl rule add -app-id mpv scratchpad music
+# weirctl bind $mod+m scratchpad toggle music
+
+# ---------------------------------------------------------------------------
 # Window rules
 # ---------------------------------------------------------------------------
 # Rules match new windows by app-id and/or title glob (* ? [...]) and apply
 # before the window is first shown. Actions: float, no-float, ssd, csd,
-# workspace <name>. "weirctl rule list" shows them, "weirctl rule del ..."
-# removes one.
+# workspace <name>, scratchpad <name>. "weirctl rule list" shows them,
+# "weirctl rule del ..." removes one.
 # weirctl rule add -app-id 'float*' float
 # weirctl rule add -app-id mpv float
 # weirctl rule add -title '*pop-up*' float
 # weirctl rule add -app-id Slack workspace 9
+# weirctl rule add -app-id mpv scratchpad music
 
 # ---------------------------------------------------------------------------
 # Introspection and scripting

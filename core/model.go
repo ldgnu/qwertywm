@@ -55,6 +55,13 @@ type Window struct {
 	// rules.
 	DecorationOverride string
 
+	// Scratchpad is the name of the scratchpad this window belongs to, or
+	// "" for a normal window. Set by the "scratchpad <name>" window rule,
+	// by restore-window, or implicitly by the scratchpad commands. A
+	// scratchpad window lives floating on the hidden workspace
+	// "scratchpad:<name>" until it is summoned.
+	Scratchpad string
+
 	// Dimension hints from the client. 0 = no preference.
 	MinW, MinH, MaxW, MaxH int32
 
@@ -257,6 +264,11 @@ type Model struct {
 	// Rules are the window rules, applied in order to new windows.
 	Rules []Rule
 
+	// Scratchpads are the named hidden windows, keyed by name. Runtime
+	// state: definitions and assignments survive reload-config and the
+	// hot restart (they are not config-derived).
+	Scratchpads map[string]*Scratchpad
+
 	// InputDevices are the input devices the compositor has reported.
 	InputDevices map[InputDeviceID]*InputDevice
 
@@ -318,6 +330,7 @@ func NewModel() *Model {
 		Bindings:          make(map[bindingKey]Binding),
 		PointerBindings:   make(map[pointerBindingKey]PointerBinding),
 		InputDevices:      make(map[InputDeviceID]*InputDevice),
+		Scratchpads:       make(map[string]*Scratchpad),
 		lastShown:         make(map[string]string),
 	}
 }
@@ -402,6 +415,9 @@ func (m *Model) nextHiddenWorkspace(output OutputID) string {
 		}
 	}
 	for _, name := range m.sortedWorkspaceNames() {
+		if isScratchpadWorkspace(name) {
+			continue
+		}
 		if m.workspaceVisibleOn(name) == 0 {
 			return name
 		}
@@ -774,6 +790,7 @@ func (m *Model) OutputRemoved(id OutputID) {
 	if !ok {
 		return
 	}
+	m.hideScratchpadsShownOn(out.Workspace)
 	m.lastShown[out.Name] = out.Workspace
 	delete(m.Outputs, id)
 	for i, oid := range m.outputOrder {
@@ -855,6 +872,14 @@ func (m *Model) WindowClosed(id WindowID) {
 	for _, other := range m.Windows {
 		if other.Parent == id {
 			other.Parent = 0
+		}
+	}
+	if w.Scratchpad != "" {
+		if sc, ok := m.Scratchpads[w.Scratchpad]; ok && sc.Window == id {
+			sc.Window = 0
+			sc.Shown = false
+			sc.ShownWorkspace = ""
+			sc.PrevFocus = 0
 		}
 	}
 	if ws != nil {

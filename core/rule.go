@@ -15,6 +15,9 @@ const (
 	RuleSSD       RuleAction = "ssd"
 	RuleCSD       RuleAction = "csd"
 	RuleWorkspace RuleAction = "workspace"
+	// RuleScratchpad assigns the window to the named scratchpad: it is
+	// parked floating on the hidden scratchpad workspace until summoned.
+	RuleScratchpad RuleAction = "scratchpad"
 )
 
 // Rule matches new windows by app-id and/or title glob and applies an
@@ -93,6 +96,8 @@ func (m *Model) applyRules(w *Window) {
 			m.markChanged()
 		case RuleWorkspace:
 			m.MoveWindowToWorkspace(w, r.Arg)
+		case RuleScratchpad:
+			m.assignScratchpad(w, r.Arg)
 		}
 	}
 }
@@ -162,7 +167,7 @@ func parseRule(args []string) (Rule, error) {
 		return r, cmdErrf("a rule needs at least one of -app-id or -title")
 	}
 	if len(args) == 0 {
-		return r, cmdErrf("missing rule action (want float|no-float|ssd|csd|workspace <name>)")
+		return r, cmdErrf("missing rule action (want float|no-float|ssd|csd|workspace <name>|scratchpad <name>)")
 	}
 	r.Action = RuleAction(args[0])
 	switch r.Action {
@@ -175,8 +180,16 @@ func parseRule(args []string) (Rule, error) {
 			return r, cmdErrf("usage: ... workspace <name>")
 		}
 		r.Arg = args[1]
+	case RuleScratchpad:
+		if len(args) != 2 || args[1] == "" {
+			return r, cmdErrf("usage: ... scratchpad <name>")
+		}
+		if err := validateScratchpadName(args[1]); err != nil {
+			return r, err
+		}
+		r.Arg = args[1]
 	default:
-		return r, cmdErrf("unknown rule action %q (want float|no-float|ssd|csd|workspace)", args[0])
+		return r, cmdErrf("unknown rule action %q (want float|no-float|ssd|csd|workspace|scratchpad)", args[0])
 	}
 	return r, nil
 }

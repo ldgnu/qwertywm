@@ -51,6 +51,7 @@ cp -r config/* ~/.config/
 | `Super+Space` | Cambiar layout |
 | `Super+f` | Fullscreen |
 | `Super+r` | Recargar config |
+| `Super+n` | Scratchpad `notes` (toggle) |
 | `Super+Escape` | Salir |
 
 ---
@@ -243,6 +244,9 @@ qwertywmctl close                   # Cerrar ventana
 qwertywmctl spawn kitty             # Abrir app
 qwertywmctl set gaps 4 8            # Configurar gaps
 qwertywmctl workspace-mode independent  # Modo workspaces independientes
+qwertywmctl scratchpad add notes size 900x600   # Scratchpad nombrado
+qwertywmctl scratchpad toggle notes             # Mostrar/ocultar al instante
+qwertywmctl scratchpad list                     # Listar scratchpads
 ```
 
 ---
