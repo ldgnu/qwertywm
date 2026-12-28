@@ -125,6 +125,14 @@ plan() { # <dest> <rendered> [mode]
   row "${1/#$HOME/~}" "$act" "$1"
   files+=("$1|$2|${3:-644}")
 }
+# plan_merge: archivo mergeado parcialmente (preserva contenido ajeno). No
+# bloquea por deriva; el prune/render ya parte del contenido actual.
+plan_merge() { # <dest> <rendered> [mode]
+  local act
+  act="$(action_for "$1" "$2")"
+  row "${1/#$HOME/~}" "$act" "$1"
+  files+=("$1|$2|${3:-644}")
+}
 plan_text() { row "${1/#$HOME/~}" "$2" "${3:-}"; }
 
 # kb_step plan|apply — teclado vía openaula; un fallo es skipped, nunca rollback.
@@ -218,9 +226,9 @@ if [ -f "$CFG/herdr/config.toml" ]; then
   cp "$CFG/herdr/config.toml" "$SCRATCH/herdr.out"
   $RENDER --strict --mode splice --section theme --palette "$P" \
     --tpl "$THEMES_DIR/tpl/herdr-theme.toml.tpl" --out "$SCRATCH/herdr.out"
-  plan "$CFG/herdr/config.toml" "$SCRATCH/herdr.out" "$(stat -c %a "$CFG/herdr/config.toml")"
+  plan_merge "$CFG/herdr/config.toml" "$SCRATCH/herdr.out" "$(stat -c %a "$CFG/herdr/config.toml")"
 else
-  plan "$CFG/herdr/config.toml" "$SCRATCH/herdr.section" 644
+  plan_merge "$CFG/herdr/config.toml" "$SCRATCH/herdr.section" 644
 fi
 
 # --- btop -----------------------------------------------------------------
@@ -239,13 +247,13 @@ if [ "$TEMA" = "bw" ]; then
   BW_BT="$(sed -n 's/^color_theme = "\([^"]*\)"/\1/p' "$THEMES_DIR/bw/expected/btop.conf")"
   [ -n "$BW_BT" ] || { echo "no pude leer color_theme del fixture bw" >&2; exit 1; }
   set_btop_key "$BW_BT" "$SCRATCH/btop.conf"
-  plan "$CFG/btop/btop.conf" "$SCRATCH/btop.conf" "$(stat -c %a "$CFG/btop/btop.conf" 2>/dev/null || echo 644)"
+  plan_merge "$CFG/btop/btop.conf" "$SCRATCH/btop.conf" "$(stat -c %a "$CFG/btop/btop.conf" 2>/dev/null || echo 644)"
   plan_text "$CFG/btop/themes/bw.theme" "no-op (bw)" "bw no instala tema propio (queda $BW_BT.theme)"
 else
   R btop.theme.tpl "$SCRATCH/btop.theme"
   plan "$CFG/btop/themes/$TEMA.theme" "$SCRATCH/btop.theme" 644
   set_btop_key "$TEMA" "$SCRATCH/btop.conf"
-  plan "$CFG/btop/btop.conf" "$SCRATCH/btop.conf" "$(stat -c %a "$CFG/btop/btop.conf" 2>/dev/null || echo 644)"
+  plan_merge "$CFG/btop/btop.conf" "$SCRATCH/btop.conf" "$(stat -c %a "$CFG/btop/btop.conf" 2>/dev/null || echo 644)"
 fi
 
 # --- yazi / cava / opencode ----------------------------------------------
@@ -299,7 +307,7 @@ theme["mode"] = "dark"
 data["theme"] = theme
 dst.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 PYOC
-  plan "$CFG/opencode/cli.json" "$_cli" "$(stat -c %a "$CFG/opencode/cli.json" 2>/dev/null || echo 644)"
+  plan_merge "$CFG/opencode/cli.json" "$_cli" "$(stat -c %a "$CFG/opencode/cli.json" 2>/dev/null || echo 644)"
 fi
 
 WEB_DIR="$CFG/qwerty-themes/web"
@@ -364,7 +372,7 @@ if want not in [l.strip() for l in keep]:
     keep.append(want)
 dst.write_text("\n".join(keep) + "\n", encoding="utf-8")
 PYMPV
-  plan "$CFG/mpv/mpv.conf" "$SCRATCH/mpv.conf" "$(stat -c %a "$CFG/mpv/mpv.conf" 2>/dev/null || echo 644)"
+  plan_merge "$CFG/mpv/mpv.conf" "$SCRATCH/mpv.conf" "$(stat -c %a "$CFG/mpv/mpv.conf" 2>/dev/null || echo 644)"
 fi
 
 if [ "$NO_BAT" -eq 1 ]; then
@@ -385,7 +393,7 @@ if want not in [l.strip() for l in keep]:
     keep.append(want)
 dst.write_text("\n".join(keep) + "\n", encoding="utf-8")
 PYBAT
-  plan "$CFG/bat/config" "$SCRATCH/bat-config" "$(stat -c %a "$CFG/bat/config" 2>/dev/null || echo 644)"
+  plan_merge "$CFG/bat/config" "$SCRATCH/bat-config" "$(stat -c %a "$CFG/bat/config" 2>/dev/null || echo 644)"
 fi
 
 if [ "$NO_WOFI" -eq 1 ]; then
@@ -417,7 +425,7 @@ if want not in [l.strip() for l in keep]:
     keep.append(want)
 dst.write_text("\n".join(keep) + "\n", encoding="utf-8")
 PYTMUX
-  plan "$CFG/tmux/tmux.conf" "$SCRATCH/tmux.conf" "$(stat -c %a "$CFG/tmux/tmux.conf" 2>/dev/null || echo 644)"
+  plan_merge "$CFG/tmux/tmux.conf" "$SCRATCH/tmux.conf" "$(stat -c %a "$CFG/tmux/tmux.conf" 2>/dev/null || echo 644)"
 fi
 
 if [ "$NO_OBSIDIAN" -eq 1 ]; then
@@ -447,7 +455,7 @@ snips.append("qwerty-theme")
 data["enabledCssSnippets"] = snips
 dst.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 PYOBS
-  plan "$OBSIDIAN_DIR/appearance.json" "$SCRATCH/appearance.json" "$(stat -c %a "$OBSIDIAN_DIR/appearance.json" 2>/dev/null || echo 644)"
+  plan_merge "$OBSIDIAN_DIR/appearance.json" "$SCRATCH/appearance.json" "$(stat -c %a "$OBSIDIAN_DIR/appearance.json" 2>/dev/null || echo 644)"
 else
   plan_text "$OBSIDIAN_DIR/snippets/qwerty-theme.css" "skip (sin vault)" ""
 fi
