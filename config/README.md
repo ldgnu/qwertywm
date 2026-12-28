@@ -60,7 +60,10 @@ canvas 32x32 RGBA (contenido 28x28 + 2px padding). La tipografía de Rolight
 (`x_rolight_font`) se aplica a todo el texto/controles del panel con fallback
 `"Share Tech Mono", "DejaVu Sans Mono", monospace` (matrix cae a Share Tech
 Mono sin Terminus) y `.glyph` conserva `JetBrainsMono Nerd Font`.
-`theme-apply` también cubre mpv, bat, wofi, tmux, Obsidian y fzf (flags
+Los temas OpenCode generados validan colores `#rrggbb` (sin `##` ni refs
+`$...`); tras regenerarlos hay que recargar/`/themes` o reiniciar la TUI.
+Waybar usa base 12px con `"height": 26`. `theme-apply` también cubre mpv,
+bat, wofi, tmux, Obsidian y fzf (flags
 `--no-mpv`, `--no-bat`, `--no-wofi`, `--no-tmux`, `--no-obsidian`); wmenu lee
 la paleta activa en cada apertura. Los archivos parcialmente mergeados
 (`herdr/config.toml`, `btop.conf`, `mpv.conf`, `bat/config`, `tmux.conf`,
