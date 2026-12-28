@@ -27,5 +27,6 @@ if ! theme-apply --go "$next" 2>"$tmp_err"; then
   echo "theme-cycle: $msg" >&2
   exit 1
 fi
+[ -s "$tmp_err" ] && cat "$tmp_err" >&2 || true
 rm -f "$tmp_err"
 notify-send -a Qwerty "Tema" "$next" || true
