@@ -3,7 +3,7 @@
 
 * {
   font-family: "DejaVu Sans Mono";
-  font-size: 9pt;
+  font-size: 12px;
   border: none;
   border-radius: 0;
   box-shadow: none;
