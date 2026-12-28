@@ -134,6 +134,36 @@ func TestInitRestoreOrderAndGuards(t *testing.T) {
 	}
 }
 
+func TestInitPortalOrder(t *testing.T) {
+	init := readRepoFile(t, "config/river/init")
+
+	wlr := mustIndex(t, init, "/usr/libexec/xdg-desktop-portal-wlr >/dev/null 2>&1 &")
+	gtk := mustIndex(t, init, "/usr/libexec/xdg-desktop-portal-gtk >/dev/null 2>&1 &")
+	// El sleep y el portal principal deben ir después de ambos backends para
+	// que el portal principal encuentre FileChooser/Settings al arrancar.
+	rest := init[gtk+len("/usr/libexec/xdg-desktop-portal-gtk >/dev/null 2>&1 &"):]
+	delay := strings.Index(rest, "sleep 0.3")
+	main := strings.Index(rest, "/usr/libexec/xdg-desktop-portal --replace >/dev/null 2>&1 &")
+	if delay < 0 {
+		t.Fatal("init missing sleep 0.3 after portal backends")
+	}
+	if main < 0 {
+		t.Fatal("init missing xdg-desktop-portal --replace after portal backends")
+	}
+	if !(wlr < gtk) {
+		t.Errorf("portal-wlr (%d) must come before portal-gtk (%d)", wlr, gtk)
+	}
+	if !(delay < main) {
+		t.Errorf("sleep 0.3 (%d) must come before portal --replace (%d)", delay, main)
+	}
+	// El sleep y el portal principal quedan antes del WM para no retrasar el
+	// arranque de qwertywm.
+	wm := mustIndex(t, init, "qwertywm >\"$HOME/.cache/qwertywm/qwertywm.log\"")
+	if main >= wm-gtk-len("/usr/libexec/xdg-desktop-portal-gtk >/dev/null 2>&1 &") {
+		t.Errorf("portal --replace must come before qwertywm launch")
+	}
+}
+
 func TestConfigQviendoSourceGuarded(t *testing.T) {
 	cfg := readRepoFile(t, "config/qwertywm/config")
 

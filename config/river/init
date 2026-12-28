@@ -21,6 +21,9 @@ openbroadlink automation run >/dev/null 2>&1 &
 "$HOME/.local/bin/yt-bridge" >/dev/null 2>&1 &
 /usr/libexec/xdg-desktop-portal-wlr >/dev/null 2>&1 &
 /usr/libexec/xdg-desktop-portal-gtk >/dev/null 2>&1 &
+# Portal principal: esperar a los backends evita la carrera de FileChooser/Settings
+sleep 0.3
+/usr/libexec/xdg-desktop-portal --replace >/dev/null 2>&1 &
 
 # Window manager
 qwertywm >"$HOME/.cache/qwertywm/qwertywm.log" 2>&1 &
