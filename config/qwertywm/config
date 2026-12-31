@@ -28,7 +28,7 @@ qwertywmctl set smart-gaps on
 qwertywmctl set focus-follows-cursor on
 qwertywmctl set xcursor-theme Bibata-Modern-Ice 24
 qwertywmctl workspace-mode independent
-qwertywmctl keyboard-layout -model pc105 -variant deadtilde latam
+qwertywmctl keyboard-layout -model pc105 -variant intl us
 # Default layout: fibonacci (dwindle sin solapes; pedido en #11).
 qwertywmctl set default-layout fibonacci
 
@@ -155,7 +155,7 @@ qwertywmctl bind $alt+0 spawn "$bin/qwertywm-ws view 20"
 qwertywmctl bind $alt+Shift+0 spawn "$bin/qwertywm-ws send 20"
 qwertywmctl bind $alt+Ctrl+0 spawn "$bin/qwertywm-ws move 20"
 
-# ── Teclado (latam deadtilde / us intl) ──
+# ── Teclado (default us intl; Super+Shift+s latam, Super+Shift+e us) ──
 qwertywmctl bind $mod+Shift+s spawn $bin/qwerty-kbd-set latam
 qwertywmctl bind $mod+Shift+e spawn $bin/qwerty-kbd-set us
 

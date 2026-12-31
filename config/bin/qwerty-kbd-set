@@ -25,7 +25,7 @@ case "$1" in
         ;;
     toggle)
         current=$(head -n 1 "$KBD_CACHE_FILE" 2>/dev/null | tr -d '[:space:]')
-        [ -n "$current" ] || current=latam
+        [ -n "$current" ] || current=us
         if [ "$current" = "latam" ]; then
             layout=us
             variant=intl
