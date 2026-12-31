@@ -29,7 +29,7 @@ sleep 0.3
 qwertywm >"$HOME/.cache/qwertywm/qwertywm.log" 2>&1 &
 qwertywmctl wait-for-socket 10
 . "$HOME/.config/qwertywm/config"
-printf 'latam\n' > "$HOME/.cache/qwertywm/kbd"
+printf 'us\n' > "$HOME/.cache/qwertywm/kbd"
 
 # Workspaces iniciales (default si no hay sesión guardada): 1 en el primario
 # y 11 en el secundario, antes de restore para no pisar los restaurados.
