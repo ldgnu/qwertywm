@@ -55,8 +55,7 @@ qwertywmctl bind $mod+u spawn $terminal ncpamixer
 qwertywmctl bind $mod+o spawn $bin/ocio
 qwertywmctl bind $alt+space spawn $bin/hex dictation start
 qwertywmctl bind $alt+Shift+space spawn $bin/hex dictation stop
-qwertywmctl bind $alt+v spawn $bin/qwerty-dictate toggle
-qwertywmctl bind $alt+Shift+v spawn $bin/qwerty-dictate cancel
+qwertywmctl bind $mod+space spawn $bin/qwerty-dictate ptt
 qwertywmctl bind $alt+Shift+x spawn $bin/hex app
 
 # ── Capturas ──
@@ -123,7 +122,7 @@ qwertywmctl bind $mod+Ctrl+Right resize grow width 10 px
 qwertywmctl bind $mod+s layout stacking
 qwertywmctl bind $mod+t layout tabbed
 qwertywmctl bind $mod+v layout toggle split
-qwertywmctl bind $mod+space layout toggle fibonacci splith splitv floating columns stacking tabbed monocle
+qwertywmctl bind $mod+$alt+space layout toggle fibonacci splith splitv floating columns stacking tabbed monocle
 
 # Foco de contenedor
 qwertywmctl bind $mod+a focus parent
