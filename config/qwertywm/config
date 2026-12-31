@@ -55,6 +55,8 @@ qwertywmctl bind $mod+u spawn $terminal ncpamixer
 qwertywmctl bind $mod+o spawn $bin/ocio
 qwertywmctl bind $alt+space spawn $bin/hex dictation start
 qwertywmctl bind $alt+Shift+space spawn $bin/hex dictation stop
+qwertywmctl bind $alt+v spawn $bin/qwerty-dictate toggle
+qwertywmctl bind $alt+Shift+v spawn $bin/qwerty-dictate cancel
 qwertywmctl bind $alt+Shift+x spawn $bin/hex app
 
 # ── Capturas ──
