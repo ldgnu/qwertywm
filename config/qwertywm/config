@@ -53,7 +53,7 @@ qwertywmctl bind $mod+Ctrl+o spawn $bin/qwerty-display toggle
 qwertywmctl bind $alt+a spawn $terminal --class pulsemixer --title pulsemixer -e pulsemixer
 qwertywmctl bind $mod+u spawn $terminal ncpamixer
 qwertywmctl bind $mod+o spawn $bin/ocio
-qwertywmctl bind $alt+space spawn $bin/hex dictation start
+qwertywmctl bind $alt+space spawn $bin/hex-ptt
 qwertywmctl bind $alt+Shift+space spawn $bin/hex dictation stop
 qwertywmctl bind $mod+space spawn $bin/qwerty-dictate ptt
 qwertywmctl bind $alt+Shift+x spawn $bin/hex app
